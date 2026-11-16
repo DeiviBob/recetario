@@ -13,3 +13,24 @@ sql:
         output_models_file_name: models.gen.go
         output_files_suffix: .gen
         emit_interface: false
+        rename:
+          sesione: Sesion
+  - engine: postgresql
+    schema: migrations
+    queries: internal/usuarios/postgres/queries.sql
+    gen:
+      go:
+        package: postgres
+        out: internal/usuarios/postgres
+        sql_package: pgx/v5
+        output_db_file_name: db.gen.go
+        output_models_file_name: models.gen.go
+        output_files_suffix: .gen
+        emit_interface: false
+        rename:
+          sesione: Sesion
+        overrides:
+          - db_type: uuid
+            go_type: github.com/google/uuid.UUID
+          - db_type: timestamptz
+            go_type: time.Time

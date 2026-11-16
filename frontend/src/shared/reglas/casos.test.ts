@@ -3,29 +3,16 @@ import { describe, expect, it } from "vitest";
 
 import { cargarCasos } from "./casos";
 
-// La lógica del nick es de la Fase 1: acá solo se recorre nick.json y se
-// verifica que los casos estén bien formados.
-describe("nick.json", () => {
-  const archivo = cargarCasos<string, string>("nick.json");
-  const codigos = ["nick_corto", "nick_largo", "nick_invalido", "nick_reservado"];
-
-  it("tiene casos con nombres únicos", () => {
-    expect(archivo.casos.length).toBeGreaterThan(0);
-    const nombres = archivo.casos.map((c) => c.nombre);
-    expect(new Set(nombres).size).toBe(nombres.length);
-  });
-
-  it.each(archivo.casos)("$nombre", (caso) => {
-    expect(typeof caso.entrada).toBe("string");
-    if (caso.tipo === "error") {
-      expect(codigos).toContain(caso.error);
-    } else {
-      expect(caso.esperado).toEqual(expect.any(String));
-    }
-  });
-});
-
+// La lógica de cada regla se prueba en su propio archivo (ej. nick.test.ts).
 describe("todos los archivos de casos", () => {
+  it.each(["nick.json", "tags.json", "cantidad.json", "escalado.json", "referencias.json"])(
+    "%s tiene nombres de caso únicos",
+    (nombre) => {
+      const nombres = cargarCasos<unknown, unknown>(nombre).casos.map((c) => c.nombre);
+      expect(new Set(nombres).size).toBe(nombres.length);
+    },
+  );
+
   it.each(["nick.json", "tags.json", "cantidad.json", "escalado.json", "referencias.json"])(
     "%s se lee",
     (nombre) => {

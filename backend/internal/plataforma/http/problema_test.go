@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 )
 
@@ -31,5 +32,19 @@ func TestProblemaDe(t *testing.T) {
 				t.Errorf("type/title incompletos: %+v", p)
 			}
 		})
+	}
+}
+
+func TestEscribirConEncabezados(t *testing.T) {
+	p := NuevoProblema(http.StatusTooManyRequests, "demasiados_intentos", "Demasiados intentos")
+	p.Encabezados = http.Header{"Retry-After": {"42"}}
+	rec := httptest.NewRecorder()
+	Escribir(rec, p)
+	res := rec.Result()
+	if res.Header.Get("Retry-After") != "42" {
+		t.Fatalf("Retry-After = %q", res.Header.Get("Retry-After"))
+	}
+	if leerProblema(t, res).Codigo != "demasiados_intentos" {
+		t.Fatal("codigo")
 	}
 }

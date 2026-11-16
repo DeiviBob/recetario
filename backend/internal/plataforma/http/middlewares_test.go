@@ -33,7 +33,7 @@ func leerProblema(t *testing.T, res *http.Response) Problema {
 
 func routerDePrueba(logs io.Writer) http.Handler {
 	logger := plog.Nuevo(logs, slog.LevelDebug)
-	return NuevoRouter(logger, func(r chi.Router) {
+	return NuevoRouter(logger, Opciones{}, func(r chi.Router) {
 		r.Get("/panico", func(http.ResponseWriter, *http.Request) { panic("boom") })
 		r.Post("/eco", func(w http.ResponseWriter, r *http.Request) {
 			if _, err := io.ReadAll(r.Body); err != nil {
@@ -129,6 +129,7 @@ func TestCuerpoDeMasDe1MBEsProblema413(t *testing.T) {
 	grande := bytes.Repeat([]byte("a"), LimiteCuerpoBytes+1)
 	for _, conLargo := range []bool{true, false} {
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/eco", bytes.NewReader(grande))
+		req.Header.Set("Content-Type", "application/json")
 		if !conLargo {
 			req.ContentLength = -1 // chunked: el límite lo aplica MaxBytesReader al leer
 		}
@@ -144,8 +145,20 @@ func TestCuerpoDeMasDe1MBEsProblema413(t *testing.T) {
 
 func TestMediaNoTieneElLimiteDe1MB(t *testing.T) {
 	grande := bytes.Repeat([]byte("a"), 2*LimiteCuerpoBytes)
-	res := hacer(t, routerDePrueba(io.Discard), httptest.NewRequest(http.MethodPost, "/api/v1/media", bytes.NewReader(grande)))
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/media", bytes.NewReader(grande))
+	req.Header.Set("Content-Type", "multipart/form-data; boundary=x")
+	res := hacer(t, routerDePrueba(io.Discard), req)
 	if res.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d", res.StatusCode)
+	}
+}
+
+func TestRouterProtegeEscrituras(t *testing.T) {
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/eco", strings.NewReader("{}"))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Origin", "https://malo.com")
+	res := hacer(t, routerDePrueba(io.Discard), req)
+	if res.StatusCode != http.StatusForbidden {
 		t.Fatalf("status = %d", res.StatusCode)
 	}
 }

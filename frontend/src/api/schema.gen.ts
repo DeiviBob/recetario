@@ -4,6 +4,87 @@
  */
 
 export interface paths {
+    "/auth/registro": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Crea una cuenta e inicia sesión
+         * @description El nick se acepta con o sin `@` y se guarda sin `@` y en minúsculas.
+         *     La contraseña no se puede recuperar. Límite: 5 registros por hora por IP.
+         */
+        post: operations["registrar"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/ingreso": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Inicia sesión
+         * @description Nick inexistente, cuenta eliminada o contraseña incorrecta responden lo
+         *     mismo (`401 credenciales_invalidas`). Si la solicitud ya trae una sesión,
+         *     esa sesión se cierra antes de crear la nueva. Límites: 10/min por IP,
+         *     10/min por nick + IP y 100/hora por nick.
+         */
+        post: operations["ingresar"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/salida": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cierra la sesión actual
+         * @description Idempotente; sin sesión también responde 204.
+         */
+        post: operations["salir"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/yo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Usuario de la sesión actual */
+        get: operations["obtenerYo"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/salud": {
         parameters: {
             query?: never;
@@ -25,6 +106,27 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        Credenciales: {
+            /**
+             * @description Con o sin `@`. 3 a 30 caracteres `a-z`, `0-9`, `_`.
+             * @example @David_93
+             */
+            nick: string;
+            /**
+             * Format: password
+             * @description 8 a 128 caracteres, sin reglas de composición.
+             */
+            contrasena: string;
+        };
+        Usuario: {
+            /** Format: uuid */
+            id: string;
+            /**
+             * @description Sin `@` y en minúsculas. La app lo muestra como `@nick`.
+             * @example david_93
+             */
+            nick: string;
+        };
         Salud: {
             /** @enum {string} */
             estado: "ok";
@@ -55,6 +157,56 @@ export interface components {
         };
     };
     responses: {
+        /** @description JSON mal formado o parámetros inválidos (`solicitud_invalida`). */
+        SolicitudInvalida: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problema"];
+            };
+        };
+        /** @description `no_autenticado` o `credenciales_invalidas`. */
+        NoAutorizado: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problema"];
+            };
+        };
+        /** @description Conflicto con el estado actual (ej. `nick_tomado`). */
+        Conflicto: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problema"];
+            };
+        };
+        /**
+         * @description Errores de validación en `errores[]`. Códigos de auth: `nick_corto`,
+         *     `nick_largo`, `nick_invalido`, `nick_reservado` (campo `nick`),
+         *     `contrasena_corta`, `contrasena_larga` (campo `contrasena`).
+         */
+        Validacion: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problema"];
+            };
+        };
+        /** @description `demasiados_intentos`. El header `Retry-After` dice cuántos segundos esperar. */
+        DemasiadosIntentos: {
+            headers: {
+                "Retry-After"?: number;
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problema"];
+            };
+        };
         /** @description El servicio no está disponible. */
         NoDisponible: {
             headers: {
@@ -67,11 +219,111 @@ export interface components {
     };
     parameters: never;
     requestBodies: never;
-    headers: never;
+    headers: {
+        /** @description Cookie `sesion` (al iniciar sesión la crea; al salir la borra con `Max-Age=0`). */
+        CookieSesion: string;
+    };
     pathItems: never;
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    registrar: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Credenciales"];
+            };
+        };
+        responses: {
+            /** @description Cuenta creada; la respuesta trae la cookie de sesión. */
+            201: {
+                headers: {
+                    "Set-Cookie": components["headers"]["CookieSesion"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Usuario"];
+                };
+            };
+            400: components["responses"]["SolicitudInvalida"];
+            409: components["responses"]["Conflicto"];
+            422: components["responses"]["Validacion"];
+            429: components["responses"]["DemasiadosIntentos"];
+        };
+    };
+    ingresar: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Credenciales"];
+            };
+        };
+        responses: {
+            /** @description Sesión iniciada; la respuesta trae la cookie de sesión. */
+            200: {
+                headers: {
+                    "Set-Cookie": components["headers"]["CookieSesion"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Usuario"];
+                };
+            };
+            400: components["responses"]["SolicitudInvalida"];
+            401: components["responses"]["NoAutorizado"];
+            429: components["responses"]["DemasiadosIntentos"];
+        };
+    };
+    salir: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Sesión cerrada; la respuesta borra la cookie. */
+            204: {
+                headers: {
+                    "Set-Cookie": components["headers"]["CookieSesion"];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    obtenerYo: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Usuario autenticado. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Usuario"];
+                };
+            };
+            401: components["responses"]["NoAutorizado"];
+        };
+    };
     obtenerSalud: {
         parameters: {
             query?: never;

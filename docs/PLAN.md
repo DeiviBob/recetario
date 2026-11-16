@@ -28,19 +28,23 @@ verde y los criterios marcados. Debajo de cada fase hay un prompt sugerido para 
 
 ## Fase 1 — Usuarios y autenticación
 
-- [ ] Migración `sesiones`.
-- [ ] Dominio: validación y normalización de nick (con/sin `@`, reservados), política de contraseña.
-- [ ] argon2id, tokens de sesión, middleware que carga `UsuarioID` en el contexto.
-- [ ] `POST /auth/registro`, `/auth/ingreso`, `/auth/salida`, `GET /auth/yo`.
-- [ ] Rate limit en ingreso y registro; validación de `Origin`.
-- [ ] Front: `/registro` (con aviso de que la contraseña no se puede recuperar), `/ingresar`, rutas protegidas, menú con `@nick`, cerrar sesión.
-- [ ] Nick: pasa todos los casos de `testdata/compartido/nick.json` en Go y en TS.
+- [x] Migración `sesiones`.
+- [x] Dominio: validación y normalización de nick (con/sin `@`, reservados), política de contraseña.
+- [x] argon2id, tokens de sesión, middleware que carga `UsuarioID` en el contexto.
+- [x] `POST /auth/registro`, `/auth/ingreso`, `/auth/salida`, `GET /auth/yo`.
+- [x] Rate limit en ingreso y registro; validación de `Origin`.
+- [x] Front: `/registro` (con aviso de que la contraseña no se puede recuperar), `/ingresar`, rutas protegidas, menú con `@nick`, cerrar sesión.
+- [x] Nick: pasa todos los casos de `testdata/compartido/nick.json` en Go y en TS.
 
 **Aceptación:**
 - Registrar `@David_93` guarda `david_93` y se muestra `@david_93`; `@anonimo` está reservado.
 - Nick repetido → `409 nick_tomado`. Login fallido no distingue usuario inexistente.
 - La cookie es `HttpOnly`; en DB no hay token en claro.
 - Test e2e: registro → logout → ingreso.
+✅ Verificado el 2026-11-16: tests de Go contra Postgres real (servicio y HTTP), Vitest,
+Playwright contra la API real (`e2e/auth.spec.ts`) y prueba manual con `curl`. `make lint test` en verde.
+Ajustes acordados al plan: límite de ingreso por (nick + IP) 10/min y por nick 100/hora;
+el ingreso cierra la sesión previa; tope absoluto de sesión de 365 días (ver ARQUITECTURA §4 y §14).
 
 ---
 

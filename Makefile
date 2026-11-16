@@ -64,7 +64,7 @@ test-back:
 test-front:
 	cd frontend && npm test
 
-test-e2e:
+test-e2e: db-up migrate ## e2e con Playwright contra la API real (levanta API + Vite)
 	cd frontend && npm run test:e2e
 
 lint: lint-back lint-front ## golangci-lint + eslint + tsc --noEmit

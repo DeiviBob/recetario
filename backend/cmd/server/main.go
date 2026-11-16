@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"runtime"
 	"syscall"
 	"time"
 
@@ -19,10 +20,15 @@ import (
 	"recetario/internal/plataforma/config"
 	"recetario/internal/plataforma/db"
 	phttp "recetario/internal/plataforma/http"
+	"recetario/internal/plataforma/limite"
 	plog "recetario/internal/plataforma/log"
 	"recetario/internal/plataforma/salud"
 	saludhttp "recetario/internal/plataforma/salud/http"
 	saludpg "recetario/internal/plataforma/salud/postgres"
+	"recetario/internal/plataforma/sesion"
+	"recetario/internal/usuarios"
+	usuarioshttp "recetario/internal/usuarios/http"
+	usuariospg "recetario/internal/usuarios/postgres"
 	"recetario/migrations"
 )
 
@@ -56,9 +62,28 @@ func correr() error {
 		return err
 	}
 
+	var limitador limite.Limitador = limite.NuevoEnMemoria(time.Now)
+	if cfg.LimitesDesactivados {
+		logger.Warn("rate limit desactivado (LIMITES_DESACTIVADOS=1, solo dev)")
+		limitador = limite.SinLimite{}
+	}
+	cookies := sesion.Cookies{Secure: cfg.Entorno != config.EntornoDev}
+
+	usuariosSvc := usuarios.NuevoServicio(
+		usuariospg.NuevoRepositorio(pool),
+		usuarios.NuevoArgon2(usuarios.ParamsProduccion, runtime.NumCPU()),
+		limitador, time.Now,
+	)
+
 	saludH := saludhttp.NuevoServidor(salud.NuevoServicio(saludpg.New(pool)), logger)
+	usuariosH := usuarioshttp.NuevoServidor(usuariosSvc, cookies, time.Now)
 	router := phttp.NuevoRouter(logger,
+		phttp.Opciones{
+			OrigenesPermitidos: cfg.OrigenesPermitidos,
+			Middlewares:        []func(http.Handler) http.Handler{sesion.Cargar(usuariosSvc, cookies, time.Now, logger)},
+		},
 		saludhttp.Montar(saludH, logger),
+		usuarioshttp.Montar(usuariosH, logger),
 	)
 
 	srv := &http.Server{

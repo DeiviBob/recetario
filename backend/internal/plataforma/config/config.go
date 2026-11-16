@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"strings"
 )
 
@@ -24,7 +25,14 @@ type Config struct {
 	HTTPAddr    string
 	Entorno     Entorno
 	LogNivel    slog.Level
+	// OrigenesPermitidos son los Origin aceptados en métodos que escriben (CSRF, ARQUITECTURA §4).
+	OrigenesPermitidos []string
+	// LimitesDesactivados apaga el rate limit. Solo se acepta en dev (lo usa el e2e).
+	LimitesDesactivados bool
 }
+
+// OrigenDev es el origen de Vite en desarrollo.
+const OrigenDev = "http://localhost:5173"
 
 // ErrFaltaVariable indica una variable obligatoria sin valor.
 var ErrFaltaVariable = errors.New("falta una variable de entorno obligatoria")
@@ -58,8 +66,44 @@ func Cargar(leer func(string) (string, bool)) (Config, error) {
 	if err := c.LogNivel.UnmarshalText([]byte(valor("LOG_NIVEL", "info"))); err != nil {
 		errs = append(errs, fmt.Errorf("%w: LOG_NIVEL (debug|info|warn|error): %w", ErrValorInvalido, err))
 	}
+
+	origenes := valor("ORIGENES_PERMITIDOS", "")
+	switch {
+	case origenes != "":
+		for _, o := range strings.Split(origenes, ",") {
+			o = strings.TrimRight(strings.TrimSpace(o), "/")
+			if !origenValido(o) {
+				errs = append(errs, fmt.Errorf("%w: ORIGENES_PERMITIDOS tiene %q (se espera esquema://host[:puerto])", ErrValorInvalido, o))
+				continue
+			}
+			c.OrigenesPermitidos = append(c.OrigenesPermitidos, o)
+		}
+	case c.Entorno == EntornoDev:
+		c.OrigenesPermitidos = []string{OrigenDev}
+	default:
+		errs = append(errs, fmt.Errorf("%w: ORIGENES_PERMITIDOS (obligatoria fuera de dev)", ErrFaltaVariable))
+	}
+
+	switch v := valor("LIMITES_DESACTIVADOS", "0"); v {
+	case "0", "false":
+	case "1", "true":
+		if c.Entorno != EntornoDev {
+			errs = append(errs, fmt.Errorf("%w: LIMITES_DESACTIVADOS solo se permite con ENTORNO=dev", ErrValorInvalido))
+		}
+		c.LimitesDesactivados = true
+	default:
+		errs = append(errs, fmt.Errorf("%w: LIMITES_DESACTIVADOS=%q (0|1)", ErrValorInvalido, v))
+	}
+
 	if len(errs) > 0 {
 		return Config{}, errors.Join(errs...)
 	}
 	return c, nil
+}
+
+// origenValido acepta "esquema://host[:puerto]" sin ruta, como llega en el header Origin.
+func origenValido(o string) bool {
+	u, err := url.Parse(o)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" &&
+		u.Path == "" && u.RawQuery == "" && u.User == nil
 }

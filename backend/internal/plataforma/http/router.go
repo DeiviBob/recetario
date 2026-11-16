@@ -21,13 +21,25 @@ const (
 // Montaje registra las rutas de un módulo dentro de /api/v1.
 type Montaje func(r chi.Router)
 
+// Opciones del router que dependen de la configuración.
+type Opciones struct {
+	// OrigenesPermitidos para métodos que escriben (ver ProtegerEscrituras).
+	OrigenesPermitidos []string
+	// Middlewares extra que corren después de los de plataforma (ej. sesión).
+	Middlewares []func(http.Handler) http.Handler
+}
+
 // NuevoRouter arma el router con los middlewares de plataforma y monta cada módulo.
-func NuevoRouter(logger *slog.Logger, montajes ...Montaje) http.Handler {
+func NuevoRouter(logger *slog.Logger, opc Opciones, montajes ...Montaje) http.Handler {
 	r := chi.NewRouter()
+	media := Prefijo + "/media"
 	// Orden: el request id primero (lo usan los logs), el log de acceso afuera
-	// del recover para registrar también los 500 por panic.
+	// del recover para registrar también los 500 por panic. CSRF antes que la
+	// sesión: una escritura de un origen ajeno ni siquiera toca la base.
 	r.Use(RequestID, LogAcceso(logger), Recuperar(logger),
-		Timeout(PlazoSolicitud), LimiteCuerpo(LimiteCuerpoBytes, Prefijo+"/media"))
+		Timeout(PlazoSolicitud), LimiteCuerpo(LimiteCuerpoBytes, media),
+		IP, ProtegerEscrituras(opc.OrigenesPermitidos, media))
+	r.Use(opc.Middlewares...)
 
 	r.NotFound(func(w http.ResponseWriter, _ *http.Request) {
 		Escribir(w, NuevoProblema(http.StatusNotFound, CodigoNoEncontrado, "No encontrado"))

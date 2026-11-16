@@ -67,7 +67,8 @@ usuarios (
 sesiones (
   token_hash   bytea PK,                     -- SHA-256 del token; el token solo vive en la cookie
   usuario_id   uuid NOT NULL → usuarios,
-  creada_en    timestamptz, expira_en timestamptz, ultimo_uso_en timestamptz
+  creada_en    timestamptz, expira_en timestamptz, ultimo_uso_en timestamptz,
+  CHECK (expira_en <= creada_en + interval '365 days')   -- tope absoluto (§4)
 )
 -- índice (usuario_id) para cerrar todas las sesiones de un usuario
 
@@ -140,20 +141,50 @@ evita joins y escrituras de N filas por guardado. Lo que se necesita buscar
 - **Registro**: `nick` + `contraseña`. El nick se ingresa con o sin `@`, se guarda
   sin `@` y en minúsculas, regex `^[a-z0-9_]{3,30}$`. Reservados: `anonimo`,
   `admin`, `soporte`, `api`, `yo` (lista en código). Se muestra siempre como `@nick`.
-- **Contraseña**: mínimo 8, máximo 128, sin reglas de composición. Hash argon2id
-  (m=64 MiB, t=3, p=2; parámetros dentro del hash para poder subirlos).
-- **Sesión**: token aleatorio de 32 bytes en cookie `sesion`
+- **Contraseña**: mínimo 8, máximo 128 **caracteres** (code points, después de
+  normalizar a NFC: la misma "ñ" llega precompuesta o descompuesta según el
+  teclado), sin reglas de composición. Hash argon2id (m=64 MiB, t=3, p=2;
+  formato PHC con los parámetros dentro del hash para poder subirlos). Como cada
+  hash usa 64 MiB, hay un **tope de hashes simultáneos** (`runtime.NumCPU()`);
+  los demás esperan respetando el timeout de la solicitud.
+- **Sesión**: token aleatorio de 32 bytes (base64url) en cookie `sesion`
   (`HttpOnly`, `SameSite=Lax`, `Secure` fuera de dev, `Path=/api`). En DB solo
-  su SHA-256. Expira a los 30 días, se renueva si se usa (`ultimo_uso_en`
-  se actualiza como mucho cada 10 minutos para no escribir en cada request).
+  su SHA-256. Vence a los 30 días sin uso, se renueva si se usa (`ultimo_uso_en`
+  y `expira_en` se actualizan como mucho cada 10 minutos para no escribir en
+  cada request; al renovar se reenvía la cookie) y tiene un **tope absoluto de
+  365 días** desde `creada_en` aunque se siga usando (`CHECK` en la tabla; son
+  días fijos y no "un año" para que Go y Postgres coincidan en bisiestos).
+  `SesionVigente` exige `expira_en > now()`, el tope y `usuarios.eliminado_en IS NULL`
+  (borrar la cuenta invalida las sesiones aunque no se borren las filas).
   Elegimos sesiones opacas y no JWT porque hay que poder revocarlas (logout,
   borrado de cuenta) y una búsqueda por PK es barata.
-- **CSRF**: `SameSite=Lax` + en métodos que escriben se exige
-  `Content-Type: application/json` (o multipart en `/media`) y se valida el
-  header `Origin` contra la lista permitida.
-- **Rate limit** (en memoria, por IP y por nick): login 10/min, registro 5/hora.
-  Interfaz `Limitador` para pasar a Redis si hay varias instancias.
-- Respuestas de login idénticas para "nick no existe" y "contraseña mal".
+- **Registro** deja la sesión iniciada. **Ingreso** con una cookie de sesión
+  previa la cierra antes de crear la nueva, y borra las sesiones vencidas de
+  ese usuario. **Salida** es idempotente (sin sesión también 204).
+- **CSRF** (`plataforma/http.ProtegerEscrituras`): `SameSite=Lax` + en POST,
+  PUT, PATCH y DELETE: si viene `Origin` y no está en `ORIGENES_PERMITIDOS`
+  → `403 origen_no_permitido`. Sin `Origin` se deja pasar (los navegadores
+  siempre lo mandan en estos métodos; clientes que no son navegador no).
+  Si hay cuerpo, tiene que ser `application/json` (o multipart en `/media`)
+  → si no, `415 tipo_contenido_no_soportado`. Sin cuerpo (salida, DELETE)
+  alcanza con Origin + SameSite. `ORIGENES_PERMITIDOS` es obligatoria en prod;
+  en dev vale `http://localhost:5173`.
+- **Rate limit** (en memoria, ventana fija, interfaz `Limitador` para pasar a
+  Redis si hay varias instancias). Se cuentan todos los intentos:
+  - registro: 5/hora por IP (después de validar el formato: un error de tipeo no gasta intentos);
+  - ingreso: 10/min por IP, 10/min por (nick + IP) y 100/hora por nick solo.
+    El de nick solo es más alto a propósito: un atacante desde una IP no traba
+    el ingreso de `@victima` desde la suya; para trabarlo necesita muchas IPs.
+  - Respuesta `429 demasiados_intentos` con `Retry-After` en segundos.
+  - `LIMITES_DESACTIVADOS=1` lo apaga; solo se acepta con `ENTORNO=dev` (e2e).
+  - La IP es `RemoteAddr` (ver §14).
+- Respuestas de login idénticas para "nick no existe", "nick con formato
+  inválido", "cuenta eliminada" y "contraseña mal" (`401 credenciales_invalidas`);
+  cuando no hay hash contra el cual comparar se verifica contra uno señuelo para
+  que el tiempo de respuesta tampoco lo delate.
+- Códigos: `nick_corto`, `nick_largo`, `nick_invalido`, `nick_reservado`,
+  `contrasena_corta`, `contrasena_larga` (422, en `errores[]`), `nick_tomado`
+  (409), `credenciales_invalidas` y `no_autenticado` (401), `demasiados_intentos` (429).
 - **No hay recuperación de contraseña en el MVP** (decisión confirmada). El
   registro avisa: "Guardá bien tu contraseña: si la olvidás, no se puede
   recuperar la cuenta". Casos de nick en `testdata/compartido/nick.json`.
@@ -377,6 +408,8 @@ oapi-codegen por tag en `backend/oapi-codegen/<tag>.yaml` (`include-tags`) que g
 el strict server en `internal/<módulo>/http/api.gen.go`; `cmd/server` monta todos en
 `/api/v1`. Los schemas comunes (`Problema`) se repiten en cada paquete generado.
 `salud` vive en `internal/plataforma/salud/` porque no es un módulo de dominio.
+El código generado usa `github.com/oapi-codegen/runtime` (bind de JSON y
+parámetros, tipo UUID): es la librería que acompaña al generador.
 sqlc, goose y oapi-codegen se registran como `go tool` en un módulo aparte
 (`backend/tools/go.mod`) para no mezclar sus dependencias con las del servidor.
 
@@ -387,7 +420,8 @@ sqlc, goose y oapi-codegen se registran como `go tool` en un módulo aparte
 { "type": "about:blank", "title": "La receta está en uso", "status": 409,
   "codigo": "receta_en_uso", "detalle": { "usadaEn": [{"id":"…","nombre":"…"}], "ocultas": 2 } }
 ```
-Validación: `422` con `errores: [{campo: "ingredientes[2].cantidad", codigo: "cantidad_invalida"}]`.
+Validación: `422` con `codigo: "validacion"` y `errores: [{campo: "ingredientes[2].cantidad", codigo: "cantidad_invalida"}]`.
+Los headers extra de un error (ej. `Retry-After`) van en `Problema.Encabezados`, no en el cuerpo.
 
 ## 12. Frontend
 
@@ -434,3 +468,10 @@ Editor:
 - Timeout de 10 s por solicitud (Fase 0) es global: revisar en la Fase 4 si alcanza
   para `POST /media` (hasta 10 MB + redimensionado) o si `/media` necesita uno propio.
 - App móvil: la API ya es independiente del front; el escalado está documentado para replicarlo.
+- **Fase 1 — decisiones tomadas sobre dudas del doc** (revisar si algo cambia):
+  - "Rate limit por IP y por nick" en el registro: el nick todavía no existe, así que el registro limita solo por IP.
+  - Con los límites de §4 sigue siendo posible trabar el ingreso de un nick usando muchas IPs (100/hora). Se acepta en el MVP; si pasa, sumar captcha o demora progresiva.
+  - IP del cliente = `RemoteAddr`. Cuando haya un proxy delante (deploy), confiar en `X-Forwarded-For` solo desde la IP del proxy.
+  - Sesiones vencidas: hoy se borran las del usuario cuando ingresa. Falta un barrido periódico global (tarea en el proceso, como la de media huérfana en §8).
+  - `yo` está en la lista de reservados aunque tiene 2 caracteres (< 3, nunca es válido): queda por si cambia el mínimo, porque `/usuarios/yo` es una ruta.
+  - La condición del tope de 365 días en `SesionVigente` es redundante con el `CHECK` de la tabla + `expira_en > now()`; queda como defensa.

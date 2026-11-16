@@ -1,0 +1,10 @@
+# Genera el strict server del tag "usuarios" (ver ARQUITECTURA §10).
+package: http
+output: internal/usuarios/http/api.gen.go
+generate:
+  chi-server: true
+  strict-server: true
+  models: true
+output-options:
+  include-tags: [usuarios]
+  skip-prune: false

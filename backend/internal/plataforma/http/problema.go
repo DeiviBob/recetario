@@ -39,6 +39,8 @@ type Problema struct {
 	Codigo  string         `json:"codigo"`
 	Detalle map[string]any `json:"detalle,omitempty"`
 	Errores []ErrorCampo   `json:"errores,omitempty"`
+	// Encabezados extra de la respuesta (ej. Retry-After en un 429). No van en el cuerpo.
+	Encabezados http.Header `json:"-"`
 }
 
 func (p *Problema) Error() string { return p.Codigo + ": " + p.Title }
@@ -50,6 +52,11 @@ func NuevoProblema(status int, codigo, titulo string) *Problema {
 
 // Escribir manda el problema como respuesta.
 func Escribir(w http.ResponseWriter, p *Problema) {
+	for k, vs := range p.Encabezados {
+		for _, v := range vs {
+			w.Header().Add(k, v)
+		}
+	}
 	w.Header().Set("Content-Type", TipoProblema)
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(p.Status)

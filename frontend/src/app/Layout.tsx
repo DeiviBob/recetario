@@ -1,4 +1,54 @@
-import { NavLink, Outlet } from "react-router";
+import { Link, NavLink, Outlet, useNavigate } from "react-router";
+
+import { useSalir } from "../features/auth/useAuth";
+import { useYo } from "../features/auth/useYo";
+import { mostrarNick } from "../shared/reglas/nick";
+
+function MenuUsuario() {
+  const yo = useYo();
+  const salir = useSalir();
+  const navegar = useNavigate();
+
+  if (yo.isPending || yo.isError) return null;
+  if (!yo.data) {
+    return (
+      <div className="ml-auto flex items-center gap-4 text-sm">
+        <Link to="/ingresar" className="text-stone-700 hover:text-orange-700">
+          Ingresar
+        </Link>
+        <Link to="/registro" className="rounded-md bg-orange-700 px-3 py-1.5 font-medium text-white hover:bg-orange-800">
+          Crear cuenta
+        </Link>
+      </div>
+    );
+  }
+  return (
+    <div className="ml-auto flex items-center gap-4 text-sm">
+      <span className="font-medium" data-testid="nick-actual">
+        {mostrarNick(yo.data.nick)}
+      </span>
+      <button
+        type="button"
+        disabled={salir.isPending}
+        onClick={() => {
+          salir.mutate(undefined, {
+            onSuccess: () => {
+              void navegar("/ingresar", { replace: true });
+            },
+          });
+        }}
+        className="text-stone-700 underline hover:text-orange-700 disabled:opacity-60"
+      >
+        {salir.isPending ? "Cerrando sesión…" : "Cerrar sesión"}
+      </button>
+      {salir.isError && (
+        <span role="alert" className="text-red-700">
+          No pudimos cerrar la sesión.
+        </span>
+      )}
+    </div>
+  );
+}
 
 export function Layout() {
   return (
@@ -8,6 +58,7 @@ export function Layout() {
           <NavLink to="/" className="text-lg font-bold text-orange-700">
             Recetario
           </NavLink>
+          <MenuUsuario />
         </nav>
       </header>
       <main className="mx-auto max-w-4xl px-4 py-8">

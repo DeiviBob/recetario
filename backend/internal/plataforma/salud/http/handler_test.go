@@ -19,7 +19,7 @@ import (
 func servir(base salud.BaseDeDatos) *http.Response {
 	logger := slog.New(slog.DiscardHandler)
 	s := saludhttp.NuevoServidor(salud.NuevoServicio(base), logger)
-	router := phttp.NuevoRouter(logger, saludhttp.Montar(s, logger))
+	router := phttp.NuevoRouter(logger, phttp.Opciones{}, saludhttp.Montar(s, logger))
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/salud", nil))
 	return rec.Result()

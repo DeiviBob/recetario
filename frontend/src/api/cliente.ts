@@ -11,11 +11,15 @@ export const api = createClient<paths>({
 });
 
 export type Problema = components["schemas"]["Problema"];
+export type ErrorCampo = components["schemas"]["ErrorCampo"];
+export type Usuario = components["schemas"]["Usuario"];
 
 /** Error con el problem+json del backend. El front decide el mensaje por `codigo`. */
 export class ErrorDeApi extends Error {
   readonly status: number;
   readonly codigo: string;
+  /** Errores por campo de un 422. */
+  readonly errores: ErrorCampo[];
 
   constructor(status: number, problema: Partial<Problema> | undefined) {
     const codigo = problema?.codigo ?? "error_desconocido";
@@ -23,5 +27,6 @@ export class ErrorDeApi extends Error {
     this.name = "ErrorDeApi";
     this.status = status;
     this.codigo = codigo;
+    this.errores = problema?.errores ?? [];
   }
 }

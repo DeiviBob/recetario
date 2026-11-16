@@ -6,19 +6,126 @@ info:
     API del Recetario. Todas las rutas cuelgan de `/api/v1`.
     Los errores se devuelven como `application/problem+json` (RFC 9457) con un
     campo `codigo` estable; el front decide el mensaje por `codigo`.
+
+    En todos los métodos que escriben (POST, PUT, PATCH, DELETE):
+    - si viene `Origin` y no está en la lista permitida → `403 origen_no_permitido`;
+    - si hay cuerpo y no es `application/json` (salvo multipart en `/media`) →
+      `415 tipo_contenido_no_soportado`.
+
+    Las rutas con sesión responden `401 no_autenticado` si falta o venció.
 servers:
   - url: /api/v1
 
 tags:
   - name: salud
     description: Estado del servicio.
+  - name: usuarios
+    description: Registro, ingreso y sesión.
 
 paths:
+  /auth/registro:
+    post:
+      tags: [usuarios]
+      operationId: registrar
+      summary: Crea una cuenta e inicia sesión
+      description: |
+        El nick se acepta con o sin `@` y se guarda sin `@` y en minúsculas.
+        La contraseña no se puede recuperar. Límite: 5 registros por hora por IP.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Credenciales"
+      responses:
+        "201":
+          description: Cuenta creada; la respuesta trae la cookie de sesión.
+          headers:
+            Set-Cookie:
+              $ref: "#/components/headers/CookieSesion"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Usuario"
+        "400":
+          $ref: "#/components/responses/SolicitudInvalida"
+        "409":
+          $ref: "#/components/responses/Conflicto"
+        "422":
+          $ref: "#/components/responses/Validacion"
+        "429":
+          $ref: "#/components/responses/DemasiadosIntentos"
+
+  /auth/ingreso:
+    post:
+      tags: [usuarios]
+      operationId: ingresar
+      summary: Inicia sesión
+      description: |
+        Nick inexistente, cuenta eliminada o contraseña incorrecta responden lo
+        mismo (`401 credenciales_invalidas`). Si la solicitud ya trae una sesión,
+        esa sesión se cierra antes de crear la nueva. Límites: 10/min por IP,
+        10/min por nick + IP y 100/hora por nick.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Credenciales"
+      responses:
+        "200":
+          description: Sesión iniciada; la respuesta trae la cookie de sesión.
+          headers:
+            Set-Cookie:
+              $ref: "#/components/headers/CookieSesion"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Usuario"
+        "400":
+          $ref: "#/components/responses/SolicitudInvalida"
+        "401":
+          $ref: "#/components/responses/NoAutorizado"
+        "429":
+          $ref: "#/components/responses/DemasiadosIntentos"
+
+  /auth/salida:
+    post:
+      tags: [usuarios]
+      operationId: salir
+      summary: Cierra la sesión actual
+      description: Idempotente; sin sesión también responde 204.
+      security: []
+      responses:
+        "204":
+          description: Sesión cerrada; la respuesta borra la cookie.
+          headers:
+            Set-Cookie:
+              $ref: "#/components/headers/CookieSesion"
+
+  /auth/yo:
+    get:
+      tags: [usuarios]
+      operationId: obtenerYo
+      summary: Usuario de la sesión actual
+      responses:
+        "200":
+          description: Usuario autenticado.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Usuario"
+        "401":
+          $ref: "#/components/responses/NoAutorizado"
+
   /salud:
     get:
       tags: [salud]
       operationId: obtenerSalud
       summary: Healthcheck (API + base de datos)
+      security: []
       responses:
         "200":
           description: El servicio y la base de datos responden.
@@ -29,8 +136,51 @@ paths:
         "503":
           $ref: "#/components/responses/NoDisponible"
 
+security:
+  - cookieSesion: []
+
 components:
+  securitySchemes:
+    cookieSesion:
+      type: apiKey
+      in: cookie
+      name: sesion
+      description: |
+        Token opaco de sesión (`HttpOnly`, `SameSite=Lax`, `Path=/api`, `Secure`
+        fuera de dev). Dura 30 días desde el último uso, con un máximo de un año.
+
+  headers:
+    CookieSesion:
+      description: Cookie `sesion` (al iniciar sesión la crea; al salir la borra con `Max-Age=0`).
+      schema:
+        type: string
+
   schemas:
+    Credenciales:
+      type: object
+      required: [nick, contrasena]
+      properties:
+        nick:
+          type: string
+          description: Con o sin `@`. 3 a 30 caracteres `a-z`, `0-9`, `_`.
+          example: "@David_93"
+        contrasena:
+          type: string
+          description: 8 a 128 caracteres, sin reglas de composición.
+          format: password
+
+    Usuario:
+      type: object
+      required: [id, nick]
+      properties:
+        id:
+          type: string
+          format: uuid
+        nick:
+          type: string
+          description: Sin `@` y en minúsculas. La app lo muestra como `@nick`.
+          example: david_93
+
     Salud:
       type: object
       required: [estado]
@@ -77,6 +227,43 @@ components:
           example: cantidad_invalida
 
   responses:
+    SolicitudInvalida:
+      description: JSON mal formado o parámetros inválidos (`solicitud_invalida`).
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problema"
+    NoAutorizado:
+      description: "`no_autenticado` o `credenciales_invalidas`."
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problema"
+    Conflicto:
+      description: "Conflicto con el estado actual (ej. `nick_tomado`)."
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problema"
+    Validacion:
+      description: |
+        Errores de validación en `errores[]`. Códigos de auth: `nick_corto`,
+        `nick_largo`, `nick_invalido`, `nick_reservado` (campo `nick`),
+        `contrasena_corta`, `contrasena_larga` (campo `contrasena`).
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problema"
+    DemasiadosIntentos:
+      description: "`demasiados_intentos`. El header `Retry-After` dice cuántos segundos esperar."
+      headers:
+        Retry-After:
+          schema:
+            type: integer
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problema"
     NoDisponible:
       description: El servicio no está disponible.
       content:
