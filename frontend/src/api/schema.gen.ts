@@ -38,7 +38,7 @@ export interface paths {
          * Inicia sesión
          * @description Nick inexistente, cuenta eliminada o contraseña incorrecta responden lo
          *     mismo (`401 credenciales_invalidas`). Si la solicitud ya trae una sesión,
-         *     esa sesión se cierra antes de crear la nueva. Límites: 10/min por IP,
+         *     esa sesión se cierra antes de crear la nueva. Límites: 30/min por IP,
          *     10/min por nick + IP y 100/hora por nick.
          */
         post: operations["ingresar"];

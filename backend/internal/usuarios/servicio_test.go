@@ -454,15 +454,56 @@ func TestLimite_PorNickSoloEsMasAlto(t *testing.T) {
 	}
 }
 
+func TestLimite_ValoresAcordados(t *testing.T) {
+	// ARQUITECTURA §4. Si cambian, que sea a propósito (y actualizar el doc y el contrato).
+	casos := map[string]struct {
+		regla limite.Regla
+		max   int
+		vent  time.Duration
+	}{
+		"registro por IP":     {usuarios.LimiteRegistroPorIP, 5, time.Hour},
+		"ingreso por IP":      {usuarios.LimiteIngresoPorIP, 30, time.Minute},
+		"ingreso por nick+IP": {usuarios.LimiteIngresoPorNickIP, 10, time.Minute},
+		"ingreso por nick":    {usuarios.LimiteIngresoPorNick, 100, time.Hour},
+	}
+	for nombre, c := range casos {
+		if c.regla.Max != c.max || c.regla.Ventana != c.vent {
+			t.Errorf("%s = %d/%v, se esperaba %d/%v", nombre, c.regla.Max, c.regla.Ventana, c.max, c.vent)
+		}
+	}
+}
+
 func TestLimite_IngresoPorIP(t *testing.T) {
 	e := nuevoEntorno(t)
 	ip := ipUnica()
 	for i := range usuarios.LimiteIngresoPorIP.Max {
-		// Nicks distintos: el que corta es el límite por IP.
-		_, _ = e.svc.Ingresar(t.Context(), ip, nickUnico(t, fmt.Sprint("spray", i)), contrasena, nil)
+		// Nicks distintos: el que corta es el límite por IP, no el de nick + IP.
+		_, err := e.svc.Ingresar(t.Context(), ip, nickUnico(t, fmt.Sprint("spray", i)), contrasena, nil)
+		if !errors.Is(err, usuarios.ErrCredencialesInvalidas) {
+			t.Fatalf("intento %d de %d desde la IP debería pasar el límite: %v", i+1, usuarios.LimiteIngresoPorIP.Max, err)
+		}
 	}
 	if _, err := e.svc.Ingresar(t.Context(), ip, nickUnico(t, "spray"), contrasena, nil); !errors.Is(err, usuarios.ErrDemasiadosIntentos) {
 		t.Fatalf("la IP debería estar limitada: %v", err)
+	}
+}
+
+func TestLimite_NickIPCortaAntesQueLaIP(t *testing.T) {
+	e := nuevoEntorno(t)
+	nick := nickUnico(t, "nickip")
+	e.registrar(t, nick)
+	otro := nickUnico(t, "vecino")
+	e.registrar(t, otro)
+	ip := ipUnica()
+	for range usuarios.LimiteIngresoPorNickIP.Max {
+		_, _ = e.svc.Ingresar(t.Context(), ip, nick, "probando 123", nil)
+	}
+	if _, err := e.svc.Ingresar(t.Context(), ip, nick, contrasena, nil); !errors.Is(err, usuarios.ErrDemasiadosIntentos) {
+		t.Fatalf("a los %d intentos contra el mismo nick desde la IP debería cortar: %v", usuarios.LimiteIngresoPorNickIP.Max, err)
+	}
+	// La IP todavía no llegó a su límite: otra persona detrás de la misma IP puede ingresar.
+	if _, err := e.svc.Ingresar(t.Context(), ip, otro, contrasena, nil); err != nil {
+		t.Fatalf("otro nick desde la misma IP debería poder ingresar: %v", err)
 	}
 }
 

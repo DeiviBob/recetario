@@ -19,7 +19,7 @@ import (
 // nick + IP para que un atacante desde una IP no trabe el ingreso de otra persona.
 var (
 	LimiteRegistroPorIP    = limite.Regla{Max: 5, Ventana: time.Hour}
-	LimiteIngresoPorIP     = limite.Regla{Max: 10, Ventana: time.Minute}
+	LimiteIngresoPorIP     = limite.Regla{Max: 30, Ventana: time.Minute}
 	LimiteIngresoPorNickIP = limite.Regla{Max: 10, Ventana: time.Minute}
 	LimiteIngresoPorNick   = limite.Regla{Max: 100, Ventana: time.Hour}
 )

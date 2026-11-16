@@ -172,7 +172,10 @@ evita joins y escrituras de N filas por guardado. Lo que se necesita buscar
 - **Rate limit** (en memoria, ventana fija, interfaz `Limitador` para pasar a
   Redis si hay varias instancias). Se cuentan todos los intentos:
   - registro: 5/hora por IP (después de validar el formato: un error de tipeo no gasta intentos);
-  - ingreso: 10/min por IP, 10/min por (nick + IP) y 100/hora por nick solo.
+  - ingreso: 30/min por IP, 10/min por (nick + IP) y 100/hora por nick solo.
+    El de IP es más alto que el de nick + IP para que cada uno corte por su lado:
+    varias personas detrás de la misma IP (NAT, oficina) pueden ingresar, y
+    probar contraseñas contra un mismo nick desde una IP corta a los 10.
     El de nick solo es más alto a propósito: un atacante desde una IP no traba
     el ingreso de `@victima` desde la suya; para trabarlo necesita muchas IPs.
   - Respuesta `429 demasiados_intentos` con `Retry-After` en segundos.
