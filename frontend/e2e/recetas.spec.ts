@@ -137,6 +137,10 @@ test("dos ediciones con la misma versión: la segunda recibe el aviso y puede gu
   const otraPestana = await context.newPage();
   await page.goto(`/recetas/${id}/editar`);
   await otraPestana.goto(`/recetas/${id}/editar`);
+  // Las dos pestañas tienen que haber leído la versión 1 antes de que la primera guarde
+  // (si no, la segunda puede cargar la versión 2 y no hay conflicto).
+  await expect(page.getByLabel("Nombre", { exact: true })).toHaveValue("Salsa crema");
+  await expect(otraPestana.getByLabel("Nombre", { exact: true })).toHaveValue("Salsa crema");
 
   await page.getByLabel("Nombre", { exact: true }).fill("Salsa crema (pestaña 1)");
   await page.getByRole("button", { name: "Guardar" }).click();

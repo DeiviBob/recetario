@@ -116,7 +116,7 @@ func nuevaAPI(t *testing.T) *api {
 	logger := slog.New(slog.DiscardHandler)
 	s, a := &sesiones{}, &autores{}
 	f := &fotosFalsas{duenos: map[uuid.UUID]uuid.UUID{}, receta: map[uuid.UUID]uuid.UUID{}}
-	svc := recetas.NuevoServicio(postgres.NuevoRepositorio(pool), a, f, time.Now)
+	svc := recetas.NuevoServicio(postgres.NuevoRepositorio(pool), a, f, nil, time.Now)
 	router := phttp.NuevoRouter(logger, phttp.Opciones{
 		OrigenesPermitidos: []string{origen},
 		Middlewares:        []func(http.Handler) http.Handler{sesion.Cargar(s, sesion.Cookies{}, time.Now, logger)},

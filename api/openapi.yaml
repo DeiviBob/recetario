@@ -26,6 +26,10 @@ tags:
       Recetas propias: crear, leer, editar, borrar, visibilidad, listado y tags.
       Una receta se lee y se guarda entera; las escrituras mandan `version` y
       responden `409 conflicto_version` si no coincide (R13).
+  - name: busqueda
+    description: |
+      Búsqueda pública de recetas y usuarios (ARQUITECTURA §6). No pide sesión: tiene
+      límite por IP (60 por minuto, recetas y usuarios juntas) y un plazo de 2 s por consulta.
   - name: media
     description: |
       Fotos (R9): se suben primero (`POST /media`) y la receta las referencia por
@@ -347,9 +351,10 @@ paths:
       summary: Recetas que puedo referenciar con `[[` (provisorio hasta la búsqueda)
       description: |
         Hasta 10 recetas que el usuario puede usar en una referencia, por nombre (sin
-        tildes ni mayúsculas, coincidencia parcial). Con `q` de menos de 3 caracteres,
-        solo las propias; desde 3, propias y públicas (propias primero). `excluir` saca
-        una receta (la que se está editando, R5). Lo reemplaza la búsqueda de la Fase 5.
+        tildes ni mayúsculas, coincidencia parcial), la más nueva primero. Con `q` de
+        menos de 3 caracteres, solo las propias; desde 3, primero las propias y después
+        las públicas de otras personas. `excluir` saca una receta (la que se está
+        editando, R5). Sigue aparte de `/buscar/recetas`: es por nombre y con las propias primero.
       parameters:
         - name: q
           in: query
@@ -379,8 +384,25 @@ paths:
       tags: [recetas]
       operationId: listarMisRecetas
       summary: Mis recetas (privadas y públicas), de la más reciente a la más vieja
-      description: Paginación por cursor sobre `actualizadaEn`.
+      description: |
+        Sin `q` ni `tag`: paginación por cursor sobre `actualizadaEn`. Con `q` (texto o
+        `#tag`) o `tag` (exacto, no los dos): la misma búsqueda que `/buscar/recetas`
+        (nombre > tags > ingredientes) sobre mis recetas, 20 por página y hasta 10 páginas;
+        `siguienteCursor` lleva la página siguiente (se manda con el mismo `q`/`tag`).
+        `422 busqueda_invalida` / `pagina_invalida`, `503 tiempo_agotado`.
       parameters:
+        - name: q
+          in: query
+          required: false
+          description: Texto a buscar (2–100 caracteres; hasta 8 palabras). Con `#` adelante, tag exacto.
+          schema:
+            type: string
+        - name: tag
+          in: query
+          required: false
+          description: Tag exacto (con o sin `#`, sin distinguir tildes ni mayúsculas).
+          schema:
+            type: string
         - name: cursor
           in: query
           required: false
@@ -406,6 +428,8 @@ paths:
           $ref: "#/components/responses/NoAutorizado"
         "422":
           $ref: "#/components/responses/Validacion"
+        "503":
+          $ref: "#/components/responses/NoDisponible"
 
   /mis/tags:
     get:
@@ -430,6 +454,86 @@ paths:
                 $ref: "#/components/schemas/ListaTags"
         "401":
           $ref: "#/components/responses/NoAutorizado"
+
+  /buscar/recetas:
+    get:
+      tags: [busqueda]
+      operationId: buscarRecetas
+      summary: Busca entre las recetas públicas
+      description: |
+        Sin distinguir tildes ni mayúsculas (R11). Orden: primero las que tienen todas las
+        palabras en el nombre (o el texto dentro del nombre), después las que las tienen
+        en los tags y después en cualquier campo (ingredientes). Dentro de cada grupo, la
+        más nueva primero. La última palabra cuenta como prefijo ("toma" encuentra
+        "tomate"). Hasta 8 palabras. Si no hay resultados exactos, se corrigen los errores
+        de tipeo con el vocabulario de las recetas públicas y se informa en `correccion`.
+        `q` que empieza con `#` = tag exacto, de la más nueva a la más vieja.
+        20 por página, hasta 10 páginas.
+      security:
+        - {}
+        - cookieSesion: []
+      parameters:
+        - name: q
+          in: query
+          required: true
+          description: 2 a 100 caracteres.
+          schema:
+            type: string
+        - name: pagina
+          in: query
+          required: false
+          description: 1 a 10 (por defecto 1).
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Una página de resultados.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PaginaBusqueda"
+        "400":
+          $ref: "#/components/responses/SolicitudInvalida"
+        "422":
+          $ref: "#/components/responses/BusquedaInvalida"
+        "429":
+          $ref: "#/components/responses/DemasiadosIntentos"
+        "503":
+          $ref: "#/components/responses/NoDisponible"
+
+  /buscar/usuarios:
+    get:
+      tags: [busqueda]
+      operationId: buscarUsuarios
+      summary: Busca usuarios por nick
+      description: |
+        Con o sin `@`. Primero los nicks que empiezan con `q`, después los parecidos.
+        Hasta 20. No aparecen cuentas eliminadas ni `anonimo`.
+      security:
+        - {}
+        - cookieSesion: []
+      parameters:
+        - name: q
+          in: query
+          required: true
+          description: 2 a 30 caracteres (letras, dígitos o `_`).
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Usuarios encontrados.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListaUsuarios"
+        "400":
+          $ref: "#/components/responses/SolicitudInvalida"
+        "422":
+          $ref: "#/components/responses/BusquedaInvalida"
+        "429":
+          $ref: "#/components/responses/DemasiadosIntentos"
+        "503":
+          $ref: "#/components/responses/NoDisponible"
 
   /media:
     post:
@@ -1066,6 +1170,65 @@ components:
           items:
             $ref: "#/components/schemas/Referenciable"
 
+    ResultadoReceta:
+      type: object
+      required: [id, nombre, autor, porcionesBase, tags, portada]
+      properties:
+        id:
+          type: string
+          format: uuid
+        nombre:
+          type: string
+        autor:
+          $ref: "#/components/schemas/Autor"
+        porcionesBase:
+          type: integer
+        tags:
+          type: array
+          items:
+            type: string
+        portada:
+          type: string
+          format: uuid
+          nullable: true
+
+    PaginaBusqueda:
+      type: object
+      required: [recetas, pagina, haySiguiente, correccion]
+      properties:
+        correccion:
+          type: string
+          nullable: true
+          description: |
+            Si no había resultados exactos y se corrigieron errores de tipeo con el
+            vocabulario de las recetas públicas: el texto que se buscó ("tomate" para
+            "tomte"). `null` si no se corrigió nada.
+        recetas:
+          type: array
+          items:
+            $ref: "#/components/schemas/ResultadoReceta"
+        pagina:
+          type: integer
+        haySiguiente:
+          type: boolean
+          description: "`false` también en la página 10 (tope)."
+
+    UsuarioEncontrado:
+      type: object
+      required: [nick]
+      properties:
+        nick:
+          type: string
+
+    ListaUsuarios:
+      type: object
+      required: [usuarios]
+      properties:
+        usuarios:
+          type: array
+          items:
+            $ref: "#/components/schemas/UsuarioEncontrado"
+
     MediaSubida:
       type: object
       required: [mediaId, ancho, alto]
@@ -1184,11 +1347,20 @@ components:
         application/problem+json:
           schema:
             $ref: "#/components/schemas/Problema"
+    BusquedaInvalida:
+      description: |
+        `busqueda_invalida` (vacía, muy corta, muy larga o sin letras ni dígitos) o
+        `pagina_invalida` (fuera de 1–10).
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problema"
     RecetaEnUso:
       description: |
         `receta_en_uso` (R7): otras recetas la usan. `detalle.usadaEn` = hasta 20 de las
         que quien pide puede ver (`{id, nombre}`), `detalle.visibles` = cuántas puede ver
-        en total, `detalle.ocultas` = cuántas no. Se repite con `confirmar=true`.
+        en total, `detalle.ocultas` = cuántas no, contando hasta 1000 cada una:
+        `detalle.masDe: true` si alguna llegó a 1000 (son más). Se repite con `confirmar=true`.
       content:
         application/problem+json:
           schema:

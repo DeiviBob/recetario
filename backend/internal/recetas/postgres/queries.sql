@@ -132,16 +132,21 @@ ORDER BY rr.receta_id DESC
 LIMIT @limite;
 
 -- name: ContarUsadaEn :one
--- R7: cuántas recetas no borradas la usan, separadas en visibles / ocultas para el viewer.
--- excluir_usuario (o uuid nulo) saca las de ese usuario (al pasar a privada, las del dueño no cuentan).
+-- R7: cuántas recetas no borradas la usan, separadas en visibles / ocultas para el viewer,
+-- contando hasta @tope en cada una (el servicio pide tope + 1 para saber si hay "más de").
+-- Sin tope, una base que usan 90k recetas tardaba 120 ms (Fase 5). excluir_usuario (o uuid
+-- nulo) saca las de ese usuario (al pasar a privada, las del dueño no cuentan).
 SELECT
-  count(*) FILTER (WHERE r.visibilidad = 'publica' OR r.usuario_id = @viewer)::int AS visibles,
-  count(*) FILTER (WHERE NOT (r.visibilidad = 'publica' OR r.usuario_id = @viewer))::int AS ocultas
-FROM receta_referencias rr
-JOIN recetas r ON r.id = rr.receta_id
-WHERE rr.referenciada_id = @referenciada_id
-  AND r.eliminado_en IS NULL
-  AND r.usuario_id <> @excluir_usuario;
+  (SELECT count(*) FROM (
+     SELECT 1 FROM receta_referencias rv JOIN recetas recv ON recv.id = rv.receta_id
+     WHERE rv.referenciada_id = @referenciada_id AND recv.eliminado_en IS NULL AND recv.usuario_id <> @excluir_usuario
+       AND (recv.visibilidad = 'publica' OR recv.usuario_id = @viewer)
+     LIMIT @tope::int) AS v)::int AS visibles,
+  (SELECT count(*) FROM (
+     SELECT 1 FROM receta_referencias ro JOIN recetas reco ON reco.id = ro.receta_id
+     WHERE ro.referenciada_id = @referenciada_id AND reco.eliminado_en IS NULL AND reco.usuario_id <> @excluir_usuario
+       AND NOT (reco.visibilidad = 'publica' OR reco.usuario_id = @viewer)
+     LIMIT @tope::int) AS o)::int AS ocultas;
 
 -- name: UsadaEnVisibles :many
 -- Las primeras (más nuevas) de ContarUsadaEn que el viewer puede ver, para el 409 receta_en_uso.
@@ -167,14 +172,28 @@ WHERE usuario_id = @usuario_id
 ORDER BY actualizada_en DESC, id DESC
 LIMIT @limite;
 
--- name: ReferenciablesTodas :many
--- Autocompletado de [[ con q de 3+ caracteres: mías y públicas, con el índice trigram
--- recetas_nombre_trgm. Mías primero, después por parecido del nombre.
+-- name: ReferenciablesPublicasVentana :many
+-- Autocompletado de [[ (q de 3+ caracteres), públicas de otros: entre las @ventana más
+-- nuevas (recetas_publica_actualizada, ya ordenado), como la búsqueda (Fase 5). Si junta
+-- @limite son exactamente las más nuevas que coinciden; si no, ReferenciablesPublicasIndice.
+SELECT r.id, r.nombre, r.usuario_id
+FROM (SELECT * FROM recetas
+      WHERE eliminado_en IS NULL AND visibilidad = 'publica'
+      ORDER BY actualizada_en DESC, id DESC
+      LIMIT @ventana::int) r
+WHERE r.nombre_busqueda LIKE '%' || normalizar(@patron::text) || '%'
+  AND r.usuario_id <> @usuario_id::uuid
+  AND r.id <> @excluir::uuid
+ORDER BY r.actualizada_en DESC, r.id DESC
+LIMIT @limite::int;
+
+-- name: ReferenciablesPublicasIndice :many
+-- Lo mismo por recetas_nombre_trgm_publica (el repositorio fuerza el bitmap scan).
 SELECT id, nombre, usuario_id
 FROM recetas
-WHERE eliminado_en IS NULL
+WHERE eliminado_en IS NULL AND visibilidad = 'publica'
   AND nombre_busqueda LIKE '%' || normalizar(@patron::text) || '%'
-  AND (visibilidad = 'publica' OR usuario_id = @usuario_id)
+  AND usuario_id <> @usuario_id
   AND id <> @excluir
-ORDER BY (usuario_id = @usuario_id) DESC, similarity(nombre_busqueda, normalizar(@patron::text)) DESC, nombre_busqueda, id
+ORDER BY actualizada_en DESC, id DESC
 LIMIT @limite;

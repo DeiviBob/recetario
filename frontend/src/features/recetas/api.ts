@@ -16,6 +16,7 @@ import {
 export const CLAVES = {
   todas: ["recetas"] as const,
   mias: ["recetas", "mias"] as const,
+  miasFiltradas: (filtro: FiltroMisRecetas) => ["recetas", "mias", filtro.q ?? "", filtro.tag ?? ""] as const,
   detalle: (id: string) => ["recetas", "detalle", id] as const,
   tags: (prefijo: string) => ["recetas", "tags", prefijo] as const,
   usadaEn: (id: string) => ["recetas", "usada-en", id] as const,
@@ -24,13 +25,30 @@ export const CLAVES = {
 
 const POR_PAGINA = 20;
 
-export function useMisRecetas() {
+/** Búsqueda en mis recetas: texto (o #tag) o un tag exacto. Vacío = el listado común. */
+export interface FiltroMisRecetas {
+  q?: string;
+  tag?: string;
+}
+
+export function useMisRecetas(filtro: FiltroMisRecetas = {}) {
+  const q = filtro.q?.trim() ?? "";
+  const tag = filtro.tag?.trim() ?? "";
   return useInfiniteQuery({
-    queryKey: CLAVES.mias,
+    queryKey: CLAVES.miasFiltradas({ q, tag }),
     initialPageParam: undefined as string | undefined,
+    // Con búsqueda, mientras llega la nueva se sigue viendo la anterior (no parpadea al escribir).
+    ...(q || tag ? { placeholderData: keepPreviousData } : {}),
     queryFn: async ({ pageParam }): Promise<PaginaRecetas> => {
       const { data, error, response } = await api.GET("/mis/recetas", {
-        params: { query: { limite: POR_PAGINA, ...(pageParam ? { cursor: pageParam } : {}) } },
+        params: {
+          query: {
+            limite: POR_PAGINA,
+            ...(q ? { q } : {}),
+            ...(tag ? { tag } : {}),
+            ...(pageParam ? { cursor: pageParam } : {}),
+          },
+        },
       });
       if (data === undefined) throw new ErrorDeApi(response.status, error);
       return data;

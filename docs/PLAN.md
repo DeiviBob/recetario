@@ -148,18 +148,55 @@ sale de la misma fila).
 
 ## Fase 5 — Búsqueda
 
-- [ ] `GET /buscar/recetas` con niveles nombre > tags > ingredientes (ARQUITECTURA §6).
-- [ ] Búsqueda en `GET /mis/recetas?q=` con la misma lógica.
-- [ ] Prefijo `#` = tag exacto; tildes y mayúsculas ignoradas (R11).
-- [ ] `GET /buscar/usuarios`.
-- [ ] `make seed` con `SEED_USUARIOS` (datos realistas en español) y script de carga k6 de búsqueda.
-- [ ] Front: `/explorar` (recetas / usuarios), `/tags/:tag`, tags tocables en todas partes,
+- [x] `GET /buscar/recetas` con niveles nombre > tags > ingredientes (ARQUITECTURA §6).
+- [x] Búsqueda en `GET /mis/recetas?q=` con la misma lógica.
+- [x] Prefijo `#` = tag exacto; tildes y mayúsculas ignoradas (R11).
+- [x] `GET /buscar/usuarios`.
+- [x] `make seed` con `SEED_USUARIOS` (datos realistas en español) y script de carga k6 de búsqueda.
+- [x] Front: `/explorar` (recetas / usuarios), `/tags/:tag`, tags tocables en todas partes,
       búsqueda con debounce de 250 ms.
+- [x] Agregados acordados: 60 búsquedas/min por IP, `statement_timeout` de 2 s, hasta 8 palabras;
+      corrector de errores de tipeo; dentro de cada nivel la más nueva primero; `409 receta_en_uso`
+      con tope de 1000; autocompletado de `[[` por ventana.
 
 **Aceptación:**
-- Con recetas "Salsa de tomate" (nombre), "Pizza" con `#tomate` y "Guiso" con ingrediente "tomate", buscar `tomate` las devuelve en ese orden.
-- `#limon` encuentra `#limón`; `LIMÓN` también.
-- Con 100k usuarios / ~2M recetas: p95 < 150 ms en local (dejar el resultado de `EXPLAIN ANALYZE` en el PR).
+- [x] Con recetas "Salsa de tomate" (nombre), "Pizza" con `#tomate` y "Guiso" con ingrediente "tomate", buscar `tomate` las devuelve en ese orden.
+- [x] `#limon` encuentra `#limón`; `LIMÓN` también.
+- [x] Con 100k usuarios / ~2M recetas: p95 < 150 ms en local (dejar el resultado de `EXPLAIN ANALYZE` en el PR).
+
+✅ Verificado el 2026-11-16. Los dos primeros criterios tienen test en el servicio contra Postgres
+real (`busqueda/servicio_test.go`), de punta a punta en Go (`cmd/server/busqueda_test.go`), en Vitest
+(`features/busqueda/busqueda.test.tsx`) y en Playwright (`e2e/busqueda.spec.ts`). `make lint test` en verde.
+
+**Datos** (`make carga`, semilla 42): 100.000 usuarios, 1.957.973 recetas (671.234 públicas vigentes,
+2 % borradas), 195.676 referencias, en **1 min 54 s**. Base de **4,3 GB** (tabla `recetas` 3,7 GB +
+índices 512 MB). Peor caso del nivel 3: "salsa" en 71.805 nombres públicos, "pollo" en 83.760,
+"torta" en 58.374; la receta base más usada la usan 90.719 recetas.
+
+**k6** (`make carga-k6`, `grafana/k6:1.4.2`, 100 req/s durante 2 min, 12.013 solicitudes, 0 fallidas):
+| Escenario | Tasa | p95 | máx |
+|---|---|---|---|
+| `GET /buscar/recetas` (comunes, prefijos, varias palabras, raras, tipeo, ingredientes, `#tag`, páginas 1–3) | 70/s | **32,5 ms** | 71 ms |
+| `GET /buscar/usuarios` | 15/s | **14,2 ms** | 23 ms |
+| `GET /mis/recetas?q=` (con sesión) | 15/s | **3,6 ms** | 21 ms |
+
+**`EXPLAIN ANALYZE`** sobre la base de carga, caché caliente (`busqueda/postgres/carga_test.go` y
+`recetas/postgres/carga_test.go`, con `CARGA_DATABASE_URL`; suma de todas las consultas de una búsqueda):
+- Comunes ("salsa", "pollo", "torta", "pol", "sal"): 1 consulta, ventana sobre
+  `recetas_publica_actualizada`, **0,05–0,08 ms**. "pollo" en la página 10: 0,6 ms.
+- Varias palabras ("salsa de tomate", "torta de chocolate"): ventana + índice, 25–31 ms.
+- Raras ("chipa guasu", "mbeju", "kiveve"): 0,6–13 ms. Ingredientes ("cebolla", "laurel",
+  "comino", "pimienta"): 23–83 ms (la peor, "pimienta", 82,6 ms en 5 consultas).
+- Tipeo con corrector ("tomte", "empanda", "lazaña"): 29–39 ms en 8 consultas. Sin nada parecido ("xyzzy"): 24 ms.
+- `#tag` ("#salsa", "#vegetariano", "#keto", "#limón"): 0,07–0,9 ms.
+- Mis recetas del usuario con más recetas ("salsa", "cebolla", "#salsa"): 0,05–2,1 ms. Usuarios: 10–16 ms.
+- Recorrido para llegar ahí: la query de §6 tal cual daba 240–480 ms con palabras comunes
+  (Seq Scan + 175 ms de JIT) y 1,5 s con ingredientes que no están en ningún nombre (el filtro
+  por peso no tiene estadística). Se resolvió con la ventana, los índices de expresión por
+  campo (00008), `jit = off` y el corrector en vez de trigramas (ARQUITECTURA §6, §13.20–25).
+- `ContarUsadaEn` (Fase 3, pendiente de medir con datos reales): 120 ms con 90.719 referencias →
+  **15 ms** con el tope de 1000. `UsadaEnVisibles` y "Usada en": 0,07 ms.
+- Autocompletado de `[[` (`/recetas/referenciables`): 108–141 ms con "sal"/"salsa" → **0,2–2,6 ms**.
 
 ---
 

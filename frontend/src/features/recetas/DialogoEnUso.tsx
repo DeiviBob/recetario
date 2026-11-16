@@ -1,7 +1,7 @@
 import { Link } from "react-router";
 
 import { claseBotonPrimario, claseBotonSecundario } from "../../shared/ui/estilos";
-import type { DetalleEnUso } from "./enUso";
+import { TOPE_EN_USO, type DetalleEnUso } from "./enUso";
 
 interface Props {
   accion: "borrar" | "privada";
@@ -27,6 +27,9 @@ const TEXTOS = {
 export function DialogoEnUso({ accion, nombre, detalle, ocupado, onConfirmar, onCancelar }: Props) {
   const textos = TEXTOS[accion];
   const sinListar = detalle.visibles - detalle.usadaEn.length;
+  // El backend cuenta hasta el tope: una cuenta que llegó ahí (con masDe) es "más de".
+  const visiblesMasDe = detalle.masDe && detalle.visibles >= TOPE_EN_USO;
+  const ocultasMasDe = detalle.masDe && detalle.ocultas >= TOPE_EN_USO;
   return (
     <div className="fixed inset-0 z-10 flex items-center justify-center bg-stone-900/40 p-4">
       <div role="alertdialog" aria-modal="true" aria-labelledby="en-uso-titulo" aria-describedby="en-uso-texto"
@@ -51,12 +54,14 @@ export function DialogoEnUso({ accion, nombre, detalle, ocupado, onConfirmar, on
             ))}
           </ul>
         )}
-        {sinListar > 0 && <p className="text-sm text-stone-500">Y {sinListar} más.</p>}
+        {sinListar > 0 && (
+          <p className="text-sm text-stone-500">{visiblesMasDe ? `Y más de ${String(sinListar)} más.` : `Y ${String(sinListar)} más.`}</p>
+        )}
         {detalle.ocultas > 0 && (
           <p className="text-sm text-stone-500">
             {detalle.ocultas === 1
               ? "También la usa 1 receta que no podés ver."
-              : `También la usan ${String(detalle.ocultas)} recetas que no podés ver.`}
+              : `También la usan ${ocultasMasDe ? "más de " : ""}${String(detalle.ocultas)} recetas que no podés ver.`}
           </p>
         )}
         <div className="flex justify-end gap-2">

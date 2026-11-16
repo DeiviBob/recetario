@@ -2,6 +2,8 @@ import { createBrowserRouter, type RouteObject } from "react-router";
 
 import { PaginaIngreso } from "../features/auth/PaginaIngreso";
 import { PaginaRegistro } from "../features/auth/PaginaRegistro";
+import { PaginaExplorar } from "../features/busqueda/PaginaExplorar";
+import { PaginaTag } from "../features/busqueda/PaginaTag";
 import { RutaProtegida, RutaSoloInvitados } from "../features/auth/Rutas";
 import { PaginaEditarReceta } from "../features/recetas/PaginaEditarReceta";
 import { PaginaMisRecetas } from "../features/recetas/PaginaMisRecetas";
@@ -31,6 +33,9 @@ export const rutas: RouteObject[] = [
       },
       // Pública: una receta pública se puede ver sin sesión (la API decide).
       { path: "recetas/:id", element: <PaginaReceta /> },
+      // Públicas: la búsqueda no pide sesión (con sesión, /tags/:tag muestra también las propias).
+      { path: "explorar", element: <PaginaExplorar /> },
+      { path: "tags/:tag", element: <PaginaTag /> },
       { path: "*", element: <PaginaNoEncontrada /> },
     ],
   },

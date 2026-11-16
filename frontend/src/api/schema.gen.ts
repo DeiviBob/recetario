@@ -205,9 +205,10 @@ export interface paths {
         /**
          * Recetas que puedo referenciar con `[[` (provisorio hasta la búsqueda)
          * @description Hasta 10 recetas que el usuario puede usar en una referencia, por nombre (sin
-         *     tildes ni mayúsculas, coincidencia parcial). Con `q` de menos de 3 caracteres,
-         *     solo las propias; desde 3, propias y públicas (propias primero). `excluir` saca
-         *     una receta (la que se está editando, R5). Lo reemplaza la búsqueda de la Fase 5.
+         *     tildes ni mayúsculas, coincidencia parcial), la más nueva primero. Con `q` de
+         *     menos de 3 caracteres, solo las propias; desde 3, primero las propias y después
+         *     las públicas de otras personas. `excluir` saca una receta (la que se está
+         *     editando, R5). Sigue aparte de `/buscar/recetas`: es por nombre y con las propias primero.
          */
         get: operations["listarReferenciables"];
         put?: never;
@@ -227,7 +228,11 @@ export interface paths {
         };
         /**
          * Mis recetas (privadas y públicas), de la más reciente a la más vieja
-         * @description Paginación por cursor sobre `actualizadaEn`.
+         * @description Sin `q` ni `tag`: paginación por cursor sobre `actualizadaEn`. Con `q` (texto o
+         *     `#tag`) o `tag` (exacto, no los dos): la misma búsqueda que `/buscar/recetas`
+         *     (nombre > tags > ingredientes) sobre mis recetas, 20 por página y hasta 10 páginas;
+         *     `siguienteCursor` lleva la página siguiente (se manda con el mismo `q`/`tag`).
+         *     `422 busqueda_invalida` / `pagina_invalida`, `503 tiempo_agotado`.
          */
         get: operations["listarMisRecetas"];
         put?: never;
@@ -251,6 +256,54 @@ export interface paths {
          *     un tag e ignora tildes y mayúsculas), los más usados primero.
          */
         get: operations["listarMisTags"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/buscar/recetas": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Busca entre las recetas públicas
+         * @description Sin distinguir tildes ni mayúsculas (R11). Orden: primero las que tienen todas las
+         *     palabras en el nombre (o el texto dentro del nombre), después las que las tienen
+         *     en los tags y después en cualquier campo (ingredientes). Dentro de cada grupo, la
+         *     más nueva primero. La última palabra cuenta como prefijo ("toma" encuentra
+         *     "tomate"). Hasta 8 palabras. Si no hay resultados exactos, se corrigen los errores
+         *     de tipeo con el vocabulario de las recetas públicas y se informa en `correccion`.
+         *     `q` que empieza con `#` = tag exacto, de la más nueva a la más vieja.
+         *     20 por página, hasta 10 páginas.
+         */
+        get: operations["buscarRecetas"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/buscar/usuarios": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Busca usuarios por nick
+         * @description Con o sin `@`. Primero los nicks que empiezan con `q`, después los parecidos.
+         *     Hasta 20. No aparecen cuentas eliminadas ni `anonimo`.
+         */
+        get: operations["buscarUsuarios"];
         put?: never;
         post?: never;
         delete?: never;
@@ -588,6 +641,34 @@ export interface components {
         ListaReferenciables: {
             recetas: components["schemas"]["Referenciable"][];
         };
+        ResultadoReceta: {
+            /** Format: uuid */
+            id: string;
+            nombre: string;
+            autor: components["schemas"]["Autor"];
+            porcionesBase: number;
+            tags: string[];
+            /** Format: uuid */
+            portada: string | null;
+        };
+        PaginaBusqueda: {
+            /**
+             * @description Si no había resultados exactos y se corrigieron errores de tipeo con el
+             *     vocabulario de las recetas públicas: el texto que se buscó ("tomate" para
+             *     "tomte"). `null` si no se corrigió nada.
+             */
+            correccion: string | null;
+            recetas: components["schemas"]["ResultadoReceta"][];
+            pagina: number;
+            /** @description `false` también en la página 10 (tope). */
+            haySiguiente: boolean;
+        };
+        UsuarioEncontrado: {
+            nick: string;
+        };
+        ListaUsuarios: {
+            usuarios: components["schemas"]["UsuarioEncontrado"][];
+        };
         MediaSubida: {
             /** Format: uuid */
             mediaId: string;
@@ -707,9 +788,22 @@ export interface components {
             };
         };
         /**
+         * @description `busqueda_invalida` (vacía, muy corta, muy larga o sin letras ni dígitos) o
+         *     `pagina_invalida` (fuera de 1–10).
+         */
+        BusquedaInvalida: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problema"];
+            };
+        };
+        /**
          * @description `receta_en_uso` (R7): otras recetas la usan. `detalle.usadaEn` = hasta 20 de las
          *     que quien pide puede ver (`{id, nombre}`), `detalle.visibles` = cuántas puede ver
-         *     en total, `detalle.ocultas` = cuántas no. Se repite con `confirmar=true`.
+         *     en total, `detalle.ocultas` = cuántas no, contando hasta 1000 cada una:
+         *     `detalle.masDe: true` si alguna llegó a 1000 (son más). Se repite con `confirmar=true`.
          */
         RecetaEnUso: {
             headers: {
@@ -1069,6 +1163,10 @@ export interface operations {
     listarMisRecetas: {
         parameters: {
             query?: {
+                /** @description Texto a buscar (2–100 caracteres; hasta 8 palabras). Con `#` adelante, tag exacto. */
+                q?: string;
+                /** @description Tag exacto (con o sin `#`, sin distinguir tildes ni mayúsculas). */
+                tag?: string;
                 /** @description `siguienteCursor` de la página anterior. Sin cursor: la primera página. */
                 cursor?: string;
                 /** @description Tamaño de página (1–50, por defecto 20). */
@@ -1092,6 +1190,7 @@ export interface operations {
             400: components["responses"]["SolicitudInvalida"];
             401: components["responses"]["NoAutorizado"];
             422: components["responses"]["Validacion"];
+            503: components["responses"]["NoDisponible"];
         };
     };
     listarMisTags: {
@@ -1115,6 +1214,62 @@ export interface operations {
                 };
             };
             401: components["responses"]["NoAutorizado"];
+        };
+    };
+    buscarRecetas: {
+        parameters: {
+            query: {
+                /** @description 2 a 100 caracteres. */
+                q: string;
+                /** @description 1 a 10 (por defecto 1). */
+                pagina?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Una página de resultados. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginaBusqueda"];
+                };
+            };
+            400: components["responses"]["SolicitudInvalida"];
+            422: components["responses"]["BusquedaInvalida"];
+            429: components["responses"]["DemasiadosIntentos"];
+            503: components["responses"]["NoDisponible"];
+        };
+    };
+    buscarUsuarios: {
+        parameters: {
+            query: {
+                /** @description 2 a 30 caracteres (letras, dígitos o `_`). */
+                q: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Usuarios encontrados. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListaUsuarios"];
+                };
+            };
+            400: components["responses"]["SolicitudInvalida"];
+            422: components["responses"]["BusquedaInvalida"];
+            429: components["responses"]["DemasiadosIntentos"];
+            503: components["responses"]["NoDisponible"];
         };
     };
     subirMedia: {

@@ -294,9 +294,10 @@ func (r *Repositorio) UsadaEn(ctx context.Context, referenciada, viewer, antesDe
 }
 
 // ContarUsadaEn implementa recetas.Repositorio.
-func (r *Repositorio) ContarUsadaEn(ctx context.Context, referenciada, viewer, excluirUsuario uuid.UUID) (int, int, error) {
+func (r *Repositorio) ContarUsadaEn(ctx context.Context, referenciada, viewer, excluirUsuario uuid.UUID, tope int) (int, int, error) {
 	f, err := r.q(ctx).ContarUsadaEn(ctx, ContarUsadaEnParams{
 		ReferenciadaID: referenciada, Viewer: viewer, ExcluirUsuario: excluirUsuario,
+		Tope: int32(tope), //nolint:gosec // constante del servicio
 	})
 	if err != nil {
 		return 0, 0, fmt.Errorf("contar usada en: %w", err)
@@ -320,30 +321,61 @@ func (r *Repositorio) UsadaEnVisibles(ctx context.Context, referenciada, viewer,
 	return out, nil
 }
 
-// Referenciables implementa recetas.Repositorio.
+// VentanaReferenciables es cuántas públicas recientes mira primero el autocompletado
+// (como la búsqueda, Fase 5: con "sal" en 93k nombres, ordenar todas costaba 140 ms).
+const VentanaReferenciables = 3000
+
+// Referenciables implementa recetas.Repositorio: las propias primero (índice por
+// usuario) y, con conPublicas, las públicas de otros entre las más nuevas; si ahí
+// no alcanza, por el índice trigram con bitmap scan (sin depender de estimaciones).
 func (r *Repositorio) Referenciables(ctx context.Context, usuario uuid.UUID, patron string, excluir uuid.UUID, conPublicas bool, limite int) ([]recetas.RecetaDe, error) {
-	lim := int32(limite) //nolint:gosec // constante del servicio
 	var out []recetas.RecetaDe
-	if conPublicas {
-		filas, err := r.q(ctx).ReferenciablesTodas(ctx, ReferenciablesTodasParams{
-			Patron: patron, UsuarioID: usuario, Excluir: excluir, Limite: lim,
-		})
-		if err != nil {
-			return nil, fmt.Errorf("referenciables: %w", err)
-		}
-		for _, f := range filas {
-			out = append(out, recetas.RecetaDe{ID: f.ID, Nombre: f.Nombre, UsuarioID: f.UsuarioID})
-		}
-		return out, nil
+	agregar := func(id uuid.UUID, nombre string, dueno uuid.UUID) {
+		out = append(out, recetas.RecetaDe{ID: id, Nombre: nombre, UsuarioID: dueno})
 	}
-	filas, err := r.q(ctx).ReferenciablesPropias(ctx, ReferenciablesPropiasParams{
-		Patron: patron, UsuarioID: usuario, Excluir: excluir, Limite: lim,
+	propias, err := r.q(ctx).ReferenciablesPropias(ctx, ReferenciablesPropiasParams{
+		Patron: patron, UsuarioID: usuario, Excluir: excluir, Limite: int32(limite), //nolint:gosec // constante
 	})
 	if err != nil {
 		return nil, fmt.Errorf("referenciables propias: %w", err)
 	}
-	for _, f := range filas {
-		out = append(out, recetas.RecetaDe{ID: f.ID, Nombre: f.Nombre, UsuarioID: f.UsuarioID})
+	for _, f := range propias {
+		agregar(f.ID, f.Nombre, f.UsuarioID)
+	}
+	faltan := limite - len(out)
+	if !conPublicas || faltan <= 0 {
+		return out, nil
+	}
+	ventana, err := r.q(ctx).ReferenciablesPublicasVentana(ctx, ReferenciablesPublicasVentanaParams{
+		Ventana: VentanaReferenciables, Patron: patron, UsuarioID: usuario, Excluir: excluir,
+		Limite: int32(faltan),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("referenciables públicas: %w", err)
+	}
+	if len(ventana) == faltan {
+		for _, f := range ventana {
+			agregar(f.ID, f.Nombre, f.UsuarioID)
+		}
+		return out, nil
+	}
+	err = db.EnTx(ctx, r.pool, func(ctx context.Context) error {
+		ej := db.Ejecutor(ctx, r.pool)
+		for _, s := range []string{"SET LOCAL enable_indexscan = off", "SET LOCAL enable_seqscan = off", "SET TRANSACTION READ ONLY"} {
+			if _, err := ej.Exec(ctx, s); err != nil {
+				return err
+			}
+		}
+		filas, err := New(ej).ReferenciablesPublicasIndice(ctx, ReferenciablesPublicasIndiceParams{
+			Patron: patron, UsuarioID: usuario, Excluir: excluir, Limite: int32(faltan), //nolint:gosec // ≤ limite
+		})
+		for _, f := range filas {
+			agregar(f.ID, f.Nombre, f.UsuarioID)
+		}
+		return err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("referenciables públicas (índice): %w", err)
 	}
 	return out, nil
 }

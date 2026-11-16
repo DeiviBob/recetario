@@ -11,6 +11,11 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type BusquedaVocabulario struct {
+	Palabra     pgtype.Text
+	Apariciones int32
+}
+
 type Medium struct {
 	ID             uuid.UUID
 	UsuarioID      uuid.UUID

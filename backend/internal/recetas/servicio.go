@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -81,15 +82,16 @@ type Pagina struct {
 // Servicio son los casos de uso de recetas. La autorización vive acá (CLAUDE.md regla 5):
 // el usuario siempre sale de la sesión (R14).
 type Servicio struct {
-	repo    Repositorio
-	autores Autores
-	fotos   Fotos
-	reloj   func() time.Time
+	repo     Repositorio
+	autores  Autores
+	fotos    Fotos
+	buscador Buscador
+	reloj    func() time.Time
 }
 
 // NuevoServicio crea el servicio. reloj es time.Now en main.
-func NuevoServicio(repo Repositorio, autores Autores, fotos Fotos, reloj func() time.Time) *Servicio {
-	return &Servicio{repo: repo, autores: autores, fotos: fotos, reloj: reloj}
+func NuevoServicio(repo Repositorio, autores Autores, fotos Fotos, buscador Buscador, reloj func() time.Time) *Servicio {
+	return &Servicio{repo: repo, autores: autores, fotos: fotos, buscador: buscador, reloj: reloj}
 }
 
 // PuedeVerReceta dice si viewer puede ver la receta (propia o pública, no borrada).
@@ -354,18 +356,20 @@ func (s *Servicio) Actualizar(ctx context.Context, usuario uuid.UUID, autenticad
 // enUso devuelve *RecetaEnUso si recetas no borradas usan id (sin contar las de
 // excluirUsuario; uuid.Nil = todas), o nil. dueño es quien ve la lista.
 func (s *Servicio) enUso(ctx context.Context, id, dueno, excluirUsuario uuid.UUID) error {
-	visibles, ocultas, err := s.repo.ContarUsadaEn(ctx, id, dueno, excluirUsuario)
+	visibles, ocultas, err := s.repo.ContarUsadaEn(ctx, id, dueno, excluirUsuario, UsadaEnTope+1)
 	if err != nil {
 		return err
 	}
 	if visibles+ocultas == 0 {
 		return nil
 	}
+	masDe := visibles > UsadaEnTope || ocultas > UsadaEnTope
+	visibles, ocultas = min(visibles, UsadaEnTope), min(ocultas, UsadaEnTope)
 	lista, err := s.repo.UsadaEnVisibles(ctx, id, dueno, excluirUsuario, UsadaEnMax)
 	if err != nil {
 		return err
 	}
-	return &RecetaEnUso{UsadaEn: lista, Visibles: visibles, Ocultas: ocultas}
+	return &RecetaEnUso{UsadaEn: lista, Visibles: visibles, Ocultas: ocultas, MasDe: masDe}
 }
 
 // CambiarVisibilidad pasa una receta propia a privada o pública. También usa version (R13).
@@ -556,6 +560,53 @@ func (s *Servicio) ListarMias(ctx context.Context, usuario uuid.UUID, autenticad
 		p.Recetas = filas[:limite]
 		ultima := p.Recetas[limite-1]
 		p.SiguienteCursor = CodificarCursor(Cursor{ActualizadaEn: ultima.ActualizadaEn, ID: ultima.ID})
+	}
+	return p, nil
+}
+
+// BuscarMias busca en las recetas del usuario (q o tag) con la lógica de la
+// búsqueda pública. El cursor lleva la página siguiente (vacío = la primera).
+func (s *Servicio) BuscarMias(ctx context.Context, usuario uuid.UUID, autenticado bool, q, tag, cursor string) (Pagina, error) {
+	if !autenticado {
+		return Pagina{}, ErrNoAutenticado
+	}
+	pagina := 1
+	if cursor != "" {
+		p, err := decodificarCursorBusqueda(cursor)
+		if err != nil {
+			return Pagina{}, err
+		}
+		pagina = p
+	}
+	filas, hay, err := s.buscador.BuscarMias(ctx, usuario, q, tag, pagina)
+	if err != nil {
+		return Pagina{}, err
+	}
+	p := Pagina{Recetas: filas}
+	if hay {
+		p.SiguienteCursor = codificarCursorBusqueda(pagina + 1)
+	}
+	return p, nil
+}
+
+const prefijoCursorBusqueda = "b|"
+
+func codificarCursorBusqueda(pagina int) string {
+	return base64.RawURLEncoding.EncodeToString([]byte(prefijoCursorBusqueda + strconv.Itoa(pagina)))
+}
+
+func decodificarCursorBusqueda(s string) (int, error) {
+	b, err := base64.RawURLEncoding.DecodeString(s)
+	if err != nil {
+		return 0, ErrCursorInvalido
+	}
+	resto, ok := strings.CutPrefix(string(b), prefijoCursorBusqueda)
+	if !ok {
+		return 0, ErrCursorInvalido
+	}
+	p, err := strconv.Atoi(resto)
+	if err != nil || p < 1 {
+		return 0, ErrCursorInvalido
 	}
 	return p, nil
 }

@@ -59,6 +59,10 @@ export function Layout() {
           <NavLink to="/" className="text-lg font-bold text-orange-700">
             Recetario
           </NavLink>
+          <NavLink to="/explorar"
+            className={({ isActive }) => `text-sm ${isActive ? "font-semibold text-orange-800" : "text-stone-700 hover:text-orange-700"}`}>
+            Explorar
+          </NavLink>
           <MenuUsuario />
         </nav>
       </header>

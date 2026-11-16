@@ -3,6 +3,12 @@ services:
   db:
     # Misma imagen que usan los tests (backend/internal/plataforma/db/testdb).
     image: postgres:17-alpine
+    # Memoria de un Postgres administrado chico (ARQUITECTURA §6): con los valores por
+    # defecto (128 MB de shared_buffers) la búsqueda sobre 2M de recetas depende del
+    # caché de la VM. La VM de Docker tiene que tener al menos 6 GB.
+    command: >
+      postgres -c shared_buffers=1GB -c effective_cache_size=4GB
+      -c work_mem=16MB -c maintenance_work_mem=512MB
     environment:
       POSTGRES_USER: recetario
       POSTGRES_PASSWORD: recetario

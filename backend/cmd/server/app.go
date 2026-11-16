@@ -11,6 +11,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"recetario/internal/busqueda"
+	busquedahttp "recetario/internal/busqueda/http"
+	busquedapg "recetario/internal/busqueda/postgres"
 	"recetario/internal/media"
 	"recetario/internal/media/disco"
 	mediahttp "recetario/internal/media/http"
@@ -32,9 +35,10 @@ import (
 
 // app es la API armada: el router y lo que main necesita para las tareas de fondo.
 type app struct {
-	handler http.Handler
-	media   *media.Servicio
-	cerrar  func() error
+	handler  http.Handler
+	media    *media.Servicio
+	busqueda *busqueda.Servicio
+	cerrar   func() error
 }
 
 // armar cablea los módulos (CLAUDE.md: se comunican solo por sus puertos). Los
@@ -66,7 +70,9 @@ func armar(cfg config.Config, pool *pgxpool.Pool, logger *slog.Logger, argon usu
 	mediaSvc := media.NuevoServicio(mediapg.NuevoRepositorio(pool), almacen, visibilidad,
 		media.NuevoPresupuesto(cfg.MediaMemoriaBytes), limitador, time.Now)
 	// usuarios.Servicio implementa recetas.Autores; media.Servicio, recetas.Fotos.
-	recetasSvc = recetas.NuevoServicio(recetaspg.NuevoRepositorio(pool), usuariosSvc, mediaSvc, time.Now)
+	// busqueda lee las tablas de recetas con su propio repositorio; implementa recetas.Buscador.
+	busquedaSvc := busqueda.NuevoServicio(busquedapg.NuevoRepositorio(pool, PlazoBusqueda), usuariosSvc, limitador)
+	recetasSvc = recetas.NuevoServicio(recetaspg.NuevoRepositorio(pool), usuariosSvc, mediaSvc, busquedaSvc, time.Now)
 
 	router := phttp.NuevoRouter(logger,
 		phttp.Opciones{
@@ -77,28 +83,35 @@ func armar(cfg config.Config, pool *pgxpool.Pool, logger *slog.Logger, argon usu
 		usuarioshttp.Montar(usuarioshttp.NuevoServidor(usuariosSvc, cookies, time.Now), logger),
 		recetashttp.Montar(recetashttp.NuevoServidor(recetasSvc), logger),
 		mediahttp.Montar(mediahttp.NuevoServidor(mediaSvc), logger),
+		busquedahttp.Montar(busquedahttp.NuevoServidor(busquedaSvc), logger),
 	)
-	return app{handler: router, media: mediaSvc, cerrar: almacen.Cerrar}, nil
+	return app{handler: router, media: mediaSvc, busqueda: busquedaSvc, cerrar: almacen.Cerrar}, nil
 }
 
-// IntervaloLimpieza es cada cuánto se borran las fotos huérfanas (ARQUITECTURA §8).
-const IntervaloLimpieza = time.Hour
+// PlazoBusqueda es el statement_timeout de cada consulta de búsqueda (ARQUITECTURA §6).
+const PlazoBusqueda = 2 * time.Second
 
-// limpiarMedia corre la limpieza al arrancar y después cada IntervaloLimpieza,
-// hasta que se cancele ctx. Si una pasada llega al tope, sigue en la próxima.
-func limpiarMedia(ctx context.Context, s *media.Servicio, logger *slog.Logger) {
+// IntervaloTareas es cada cuánto corren las tareas de fondo: la limpieza de fotos
+// huérfanas (ARQUITECTURA §8) y el refresco del vocabulario del corrector (§6).
+const IntervaloTareas = time.Hour
+
+// tareasDeFondo corre las tareas al arrancar y después cada IntervaloTareas, hasta
+// que se cancele ctx. Si una pasada de la limpieza llega al tope, sigue en la próxima.
+func tareasDeFondo(ctx context.Context, a app, logger *slog.Logger) {
 	pasada := func() {
-		n, err := s.LimpiarHuerfanas(ctx)
-		if err != nil && ctx.Err() == nil {
+		n, err := a.media.LimpiarHuerfanas(ctx)
+		switch {
+		case err != nil && ctx.Err() == nil:
 			logger.ErrorContext(ctx, "limpieza de media huérfana", "err", err, "borradas", n)
-			return
-		}
-		if n > 0 {
+		case n > 0:
 			logger.InfoContext(ctx, "media huérfana borrada", "cantidad", n)
+		}
+		if err := a.busqueda.RefrescarVocabulario(ctx); err != nil && ctx.Err() == nil {
+			logger.ErrorContext(ctx, "refresco del vocabulario de búsqueda", "err", err)
 		}
 	}
 	pasada()
-	t := time.NewTicker(IntervaloLimpieza)
+	t := time.NewTicker(IntervaloTareas)
 	defer t.Stop()
 	for {
 		select {

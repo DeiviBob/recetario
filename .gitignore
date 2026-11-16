@@ -4,6 +4,9 @@
 # backend
 /backend/bin/
 /backend/server
+/carga/datos.json
+/carga/resultado.json
+/carga/.api
 /data/
 
 # frontend

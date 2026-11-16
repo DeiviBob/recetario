@@ -38,7 +38,9 @@ make back         # corre la API en :8080
 make front        # corre Vite en :5173 (proxy /api → :8080)
 make test         # tests de back y front
 make lint         # golangci-lint + eslint + tsc --noEmit
-make seed         # datos de prueba (SEED_USUARIOS=100000 para carga)
+make seed         # datos de prueba en la base de dev (SEED_USUARIOS, por defecto 500)
+make carga        # recrea recetario_carga con 100k usuarios (~2M recetas, ~2 min, 4,3 GB)
+make carga-k6     # k6 (Docker) contra recetario_carga: p95 < 150 ms por endpoint
 ```
 
 Después de tocar `api/openapi.yaml` o cualquier `queries.sql`: `make gen`.

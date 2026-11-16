@@ -381,6 +381,9 @@ type ConflictoVersion = Problema
 // NoAutorizado Error en formato RFC 9457.
 type NoAutorizado = Problema
 
+// NoDisponible Error en formato RFC 9457.
+type NoDisponible = Problema
+
 // NoEncontrado Error en formato RFC 9457.
 type NoEncontrado = Problema
 
@@ -398,6 +401,12 @@ type Validacion = Problema
 
 // ListarMisRecetasParams defines parameters for ListarMisRecetas.
 type ListarMisRecetasParams struct {
+	// Q Texto a buscar (2–100 caracteres; hasta 8 palabras). Con `#` adelante, tag exacto.
+	Q *string `form:"q,omitempty" json:"q,omitempty"`
+
+	// Tag Tag exacto (con o sin `#`, sin distinguir tildes ni mayúsculas).
+	Tag *string `form:"tag,omitempty" json:"tag,omitempty"`
+
 	// Cursor `siguienteCursor` de la página anterior. Sin cursor: la primera página.
 	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
 
@@ -558,6 +567,32 @@ func (siw *ServerInterfaceWrapper) ListarMisRecetas(w http.ResponseWriter, r *ht
 
 	// Parameter object where we will unmarshal all parameters from the context
 	var params ListarMisRecetasParams
+
+	// ------------- Optional query parameter "q" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "q", r.URL.Query(), &params.Q, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "q"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "q", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "tag" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "tag", r.URL.Query(), &params.Tag, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "tag"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "tag", Err: err})
+		}
+		return
+	}
 
 	// ------------- Optional query parameter "cursor" -------------
 
@@ -1044,6 +1079,8 @@ type ConflictoVersionApplicationProblemPlusJSONResponse Problema
 
 type NoAutorizadoApplicationProblemPlusJSONResponse Problema
 
+type NoDisponibleApplicationProblemPlusJSONResponse Problema
+
 type NoEncontradoApplicationProblemPlusJSONResponse Problema
 
 type RecetaEnUsoApplicationProblemPlusJSONResponse Problema
@@ -1120,6 +1157,22 @@ func (response ListarMisRecetas422ApplicationProblemPlusJSONResponse) VisitLista
 	}
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListarMisRecetas503ApplicationProblemPlusJSONResponse struct {
+	NoDisponibleApplicationProblemPlusJSONResponse
+}
+
+func (response ListarMisRecetas503ApplicationProblemPlusJSONResponse) VisitListarMisRecetasResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
 	_, err := buf.WriteTo(w)
 	return err
 }

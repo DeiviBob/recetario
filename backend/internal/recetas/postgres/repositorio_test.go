@@ -171,7 +171,7 @@ func TestPlanes_Referencias(t *testing.T) {
 	if !strings.Contains(plan, "receta_referencias_referenciada") || strings.Contains(plan, "Sort") {
 		t.Errorf("usada en debe recorrer receta_referencias_referenciada en orden (keyset), sin Sort")
 	}
-	plan = explicar("contar usada en (R7)", contarUsadaEn, grande, caldo, uuid.Nil)
+	plan = explicar("contar usada en (R7)", contarUsadaEn, caldo, uuid.Nil, grande, 1001)
 	if !strings.Contains(plan, "receta_referencias_referenciada") {
 		t.Errorf("el conteo de R7 debe usar receta_referencias_referenciada")
 	}
@@ -187,7 +187,7 @@ func TestPlanes_Referencias(t *testing.T) {
 	if !strings.Contains(plan, "recetas_pkey") {
 		t.Errorf("visibles para debe buscar por PK")
 	}
-	plan = explicar("referenciables (q largo)", referenciablesTodas, nombre[len(nombre)-8:], grande, uuid.Nil, 10)
+	plan = explicar("referenciables (q largo)", referenciablesPublicasIndice, nombre[len(nombre)-8:], grande, uuid.Nil, 10)
 	if !strings.Contains(plan, "recetas_nombre_trgm") {
 		t.Errorf("referenciables con q largo debe usar el índice trigram")
 	}

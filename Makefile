@@ -11,6 +11,11 @@ LOG_NIVEL    ?= info
 # Base aparte para los e2e: se borra y se recrea en cada `make test-e2e`.
 E2E_DB           ?= recetario_e2e
 E2E_DATABASE_URL ?= postgres://recetario:recetario@localhost:5432/$(E2E_DB)?sslmode=disable
+# Base de la prueba de carga (Fase 5): ~2M de recetas, varios GB. `make carga` la recrea.
+CARGA_DB           ?= recetario_carga
+CARGA_DATABASE_URL ?= postgres://recetario:recetario@localhost:5432/$(CARGA_DB)?sslmode=disable
+CARGA_USUARIOS     ?= 100000
+SEED_USUARIOS      ?= 500
 
 # Herramientas Go registradas con `go tool` en backend/tools/go.mod (módulo aparte
 # para no mezclar el grafo de dependencias de sqlc con el del servidor).
@@ -20,7 +25,7 @@ GOLANGCI     := golangci-lint
 OAPI_CONFIGS := $(wildcard backend/oapi-codegen/*.yaml)
 
 .PHONY: help setup db-up db-down migrate migrate-down migration gen back front \
-        test test-back test-front test-e2e lint lint-back lint-front seed
+        test test-back test-front test-e2e lint lint-back lint-front seed carga carga-k6
 
 help: ## Lista los comandos
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-14s %s\n", $$1, $$2}'
@@ -83,5 +88,15 @@ lint-back:
 lint-front:
 	cd frontend && npm run --silent lint && npm run --silent typecheck
 
-seed: ## Datos de prueba (se implementa en la Fase 5)
-	@echo "make seed: pendiente, se implementa en la Fase 5 (docs/PLAN.md)." && exit 1
+seed: ## Datos de prueba en DATABASE_URL (SEED_USUARIOS=500; contraseña: receta-de-prueba-2026)
+	cd backend && DATABASE_URL="$(DATABASE_URL)" SEED_USUARIOS=$(SEED_USUARIOS) go run ./cmd/seed
+
+carga: db-up ## Recrea $(CARGA_DB) con CARGA_USUARIOS=100000 (~2M recetas) para la prueba de carga
+	docker compose exec -T db psql -U recetario -d postgres -v ON_ERROR_STOP=1 -q \
+		-c 'DROP DATABASE IF EXISTS "$(CARGA_DB)" WITH (FORCE)' -c 'CREATE DATABASE "$(CARGA_DB)"'
+	$(GO_TOOL) goose -dir migrations postgres "$(CARGA_DATABASE_URL)" up
+	cd backend && DATABASE_URL="$(CARGA_DATABASE_URL)" SEED_USUARIOS=$(CARGA_USUARIOS) \
+		SEED_DATOS=../carga/datos.json go run ./cmd/seed
+
+carga-k6: ## k6 (Docker) contra una API apuntando a $(CARGA_DB): p95 < 150 ms por endpoint
+	CARGA_DATABASE_URL="$(CARGA_DATABASE_URL)" ./carga/correr.sh

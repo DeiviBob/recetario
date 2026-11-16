@@ -11,6 +11,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
+	"recetario/internal/busqueda"
 	phttp "recetario/internal/plataforma/http"
 	"recetario/internal/plataforma/sesion"
 	"recetario/internal/recetas"
@@ -105,9 +106,15 @@ func (h *Servidor) ListarMisRecetas(ctx context.Context, req ListarMisRecetasReq
 		}
 	}
 	yo, ok := sesion.UsuarioDe(ctx)
-	p, err := h.servicio.ListarMias(ctx, yo, ok, cursor, limite)
+	var p recetas.Pagina
+	var err error
+	if q, tag := texto(req.Params.Q), texto(req.Params.Tag); q != "" || tag != "" {
+		p, err = h.servicio.BuscarMias(ctx, yo, ok, q, tag, cursor)
+	} else {
+		p, err = h.servicio.ListarMias(ctx, yo, ok, cursor, limite)
+	}
 	if err != nil {
-		return nil, problemaDe(err)
+		return nil, problemaDeListado(err)
 	}
 	out := PaginaRecetas{Recetas: make([]ResumenReceta, len(p.Recetas))}
 	for i, r := range p.Recetas {
@@ -120,6 +127,18 @@ func (h *Servidor) ListarMisRecetas(ctx context.Context, req ListarMisRecetasReq
 		out.SiguienteCursor = &p.SiguienteCursor
 	}
 	return ListarMisRecetas200JSONResponse(out), nil
+}
+
+// problemaDeListado agrega a problemaDe los errores de la búsqueda (GET /mis/recetas?q=):
+// vienen del módulo busqueda por el puerto recetas.Buscador.
+func problemaDeListado(err error) error {
+	switch {
+	case errors.Is(err, busqueda.ErrBusquedaInvalida), errors.Is(err, busqueda.ErrPaginaInvalida):
+		return phttp.NuevoProblema(http.StatusUnprocessableEntity, busqueda.Codigo(err), "La búsqueda no es válida")
+	case errors.Is(err, busqueda.ErrTiempoAgotado):
+		return phttp.NuevoProblema(http.StatusServiceUnavailable, busqueda.Codigo(busqueda.ErrTiempoAgotado), "La búsqueda tardó demasiado")
+	}
+	return problemaDe(err)
 }
 
 // ListarMisTags sugiere tags que ya usé.
@@ -179,6 +198,13 @@ func (h *Servidor) ListarReferenciables(ctx context.Context, req ListarReferenci
 		out.Recetas[i] = Referenciable{Id: r.ID, Nombre: r.Nombre, Autor: Autor{Nick: r.AutorNick}, EsMia: r.EsMia}
 	}
 	return ListarReferenciables200JSONResponse(out), nil
+}
+
+func texto(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
 }
 
 func confirmado(p *bool) bool { return p != nil && *p }
@@ -314,7 +340,7 @@ func problemaDe(err error) error {
 	var enUso *recetas.RecetaEnUso
 	if errors.As(err, &enUso) {
 		p := phttp.NuevoProblema(http.StatusConflict, recetas.Codigo(err), "La receta está en uso")
-		p.Detalle = map[string]any{"usadaEn": enlaces(enUso.UsadaEn), "visibles": enUso.Visibles, "ocultas": enUso.Ocultas}
+		p.Detalle = map[string]any{"usadaEn": enlaces(enUso.UsadaEn), "visibles": enUso.Visibles, "ocultas": enUso.Ocultas, "masDe": enUso.MasDe}
 		return p
 	}
 	switch {

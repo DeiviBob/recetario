@@ -325,40 +325,64 @@ usuario actual con el contenido de la original (si es visible) y
 
 ## 6. Búsqueda
 
+Módulo `busqueda` (lee las tablas de recetas y usuarios con su propio repositorio de
+solo lectura). Las reglas puras (`busqueda/dominio.go`) arman la consulta; el SQL vive
+en `busqueda/postgres/queries.sql`.
+
 **Alcances:**
-- `GET /mis/recetas?q=` → mis recetas (privadas y públicas).
-- `GET /buscar/recetas?q=` → todas las públicas (de cualquier usuario, incluidas las mías).
-- `GET /buscar/usuarios?q=` → por nick (trigram), excluye eliminados y `anonimo`.
+- `GET /mis/recetas?q=` o `?tag=` → mis recetas (privadas y públicas), misma lógica. Sin
+  `q` ni `tag`, el listado por cursor de siempre; con búsqueda, el cursor lleva la página.
+- `GET /buscar/recetas?q=&pagina=` (público) → todas las públicas (de cualquier usuario,
+  incluidas las mías). 20 por página, hasta 10 páginas.
+- `GET /buscar/usuarios?q=` (público) → por nick (prefijo primero, después parecidos con
+  `word_similarity`, `usuarios_nick_trgm`), sin eliminados ni `anonimo`. Hasta 20.
 
-**Normalización de la consulta**: `normalizar(q)`. Si `q` empieza con `#`, es
-búsqueda de **tag exacto**: `tags_busqueda @> ARRAY[normalizar(sin #)]`.
+**Consulta**: 2 a 100 caracteres, hasta 8 palabras (las demás se ignoran). Se separa en
+palabras de letras y dígitos (el usuario no puede meter operadores de `tsquery` ni
+comodines de `LIKE`); la última es prefijo (`toma` encuentra `tomate`). Las tildes se
+quitan en SQL con `normalizar()`, la misma de las columnas `*_busqueda`. Si `q` empieza
+con `#`, es **tag exacto**: `tags_busqueda @> ARRAY[normalizar(tag)]`, la más nueva primero.
 
-**Prioridad nombre > tags > ingredientes** con un nivel explícito, no solo con pesos:
+**Prioridad nombre > tags > ingredientes**, un nivel por consulta y en orden: el servicio
+pide el nivel 3 y solo pasa al 2 y al 1 si le faltan resultados para la página.
+- Nivel 3: todas las palabras en el nombre, o el texto dentro del nombre (`LIKE`).
+- Nivel 2: todas las palabras en los tags (y no es del nivel 3).
+- Nivel 1: todas las palabras en cualquier campo, incluidos ingredientes (y no es de 3 ni 2).
+- **Dentro de cada nivel, la más nueva primero** (§13.20): no se rankea con `ts_rank`.
 
-```sql
--- $1 = tsquery (websearch_to_tsquery('spanish', q_norm) con prefijo en la última palabra)
--- $2 = q_norm
-SELECT id, ...,
-  CASE
-    WHEN nombre_busqueda LIKE '%' || $2 || '%'
-      OR to_tsvector('spanish', nombre_busqueda) @@ $1            THEN 3
-    WHEN to_tsvector('spanish', array_to_string(tags_busqueda,' ')) @@ $1 THEN 2
-    ELSE 1
-  END AS nivel,
-  ts_rank(doc_busqueda, $1, 1) AS puntaje   -- pesos A/B/C desempatan dentro del nivel
-FROM recetas
-WHERE eliminado_en IS NULL AND visibilidad = 'publica'
-  AND (doc_busqueda @@ $1 OR nombre_busqueda % $2)        -- % = similitud trigram (errores de tipeo)
-ORDER BY nivel DESC, puntaje DESC, actualizada_en DESC, id DESC
-LIMIT 20 OFFSET $3;
-```
+**Públicas, en dos caminos** (los elige el repositorio, sin depender de estimaciones):
+1. **Ventana**: entre las 3000 públicas más nuevas (`recetas_publica_actualizada`, ya
+   ordenado; con páginas altas, 20 × lo pedido). Si ahí junta lo que necesita, son
+   exactamente las primeras: cualquier otra coincidencia es más vieja. Usa
+   `doc_busqueda` guardado (peso A = nombre, B = tags): no recalcula nada. Palabras
+   comunes ("pollo" está en 84k nombres públicos): < 1 ms.
+2. **Índice**: si no alcanzó (palabra rara o mediana), por los GIN de cada campo con
+   bitmap scan (el repositorio apaga el index scan ordenado para esa consulta):
+   `recetas_nombre_ts_publica` + `recetas_nombre_trgm_publica` (nombre), `recetas_tags_ts_publica`
+   (tags), `recetas_doc_publica` (todo). Son índices parciales de las públicas vigentes, y
+   los de nombre y tags son de expresión (`to_tsvector('spanish', …)`): Postgres junta
+   estadísticas de esas expresiones y estima bien cada campo (filtrar `doc_busqueda` por
+   peso no las tiene).
 
-- Paginación `limit/offset` con tope de 10 páginas (200 resultados): con ranking,
-  un cursor estable no vale la complejidad en el MVP.
-- **Criterio de rendimiento**: con `make seed` (100k usuarios / 2M recetas) la
-  búsqueda pública debe responder p95 < 150 ms en local. Si no, primera opción:
-  columnas `tsvector` separadas por campo; segunda: mover `busqueda` a un motor
-  dedicado (Meilisearch/Typesense) detrás de la misma interfaz.
+**Errores de tipeo**: si la búsqueda exacta no trae nada (página 1, no `#tag`), cada palabra
+de 4 letras o más se cambia por la más parecida del vocabulario (`busqueda_vocabulario`:
+vista materializada con las palabras distintas de nombres, tags e ingredientes de las
+públicas, índice trigram; se refresca al arrancar y cada hora con `REFRESH … CONCURRENTLY`)
+y se busca de nuevo. La respuesta trae `correccion` y el front muestra "Mostrando
+resultados para «tomate»". Solo en la búsqueda pública.
+
+**Protecciones** (la búsqueda pública es lo más caro y no pide sesión): 60 búsquedas por
+minuto por IP (recetas y usuarios juntas, `Limitador`) → `429`; cada búsqueda corre en una
+transacción corta de solo lectura con `SET LOCAL statement_timeout = 2s` → `503
+tiempo_agotado`; `jit = off` (en todo el pool: compilar costaba más que ejecutar).
+
+**Propias**: `recetas_usuario_actualizada` (un usuario tiene de 20 a 600) y se filtran las
+mismas condiciones por campo.
+
+- Paginación `limit/offset` con tope de 10 páginas (200 resultados).
+- **Criterio de rendimiento**: con `make carga` (100k usuarios / ~2M recetas) p95 < 150 ms en
+  local con k6 (`make carga-k6`). Cumplido en la Fase 5 (ver PLAN). Si deja de cumplirse, la
+  opción que queda es un motor dedicado (Meilisearch/Typesense) detrás de la misma interfaz.
 - **Sugerencia de tags**: `GET /mis/tags?prefijo=sa` → tags que el usuario ya usó
   (`unnest(tags)` sobre sus recetas, agrupado, máx 10).
 
@@ -447,14 +471,14 @@ Prefijo `/api/v1`. Autenticación por cookie salvo donde se indica "público".
 | `GET /usuarios/{nick}` (público) | Perfil: nick, cantidad de recetas públicas |
 | `GET /usuarios/{nick}/recetas` · `/colecciones` (público) | Lo público de esa persona |
 | `DELETE /usuarios/yo` | Borrado de cuenta (§9) |
-| `GET /mis/recetas?q=&tag=&cursor=` | Mis recetas |
+| `GET /mis/recetas?q=&tag=&cursor=` | Mis recetas (con `q`/`tag`, búsqueda §6) |
 | `GET /mis/tags?prefijo=` | Sugerencias de tags |
 | `POST /recetas` · `GET/PUT/DELETE /recetas/{id}` | CRUD (`GET` acepta `?porciones=N`; `GET` público si la receta es pública) |
 | `PUT /recetas/{id}/visibilidad` | Privada / pública |
 | `GET /recetas/{id}/usada-en` | Recetas visibles que la referencian (cursor) |
 | `GET /recetas/referenciables?q=&excluir=` | Autocompletado de `[[` (provisorio hasta la Fase 5) |
 | `POST /recetas/{id}/copias` | Copia propia (basadaEn) |
-| `GET /buscar/recetas?q=&pagina=` (público) · `GET /buscar/usuarios?q=` (público) | Búsqueda |
+| `GET /buscar/recetas?q=&pagina=` (público) · `GET /buscar/usuarios?q=` (público) | Búsqueda (§6; 60/min por IP) |
 | `GET /mis/colecciones` · `POST /colecciones` · `GET/PUT/DELETE /colecciones/{id}` | Colecciones |
 | `POST /colecciones/{id}/recetas` · `DELETE /colecciones/{id}/recetas/{recetaId}` · `PUT /colecciones/{id}/orden` | Contenido |
 | `POST /media` · `GET /media/{id}/{tamano}` | Fotos (§8). `ResumenReceta.portada` = `mediaId` de la primera |
@@ -490,10 +514,10 @@ Rutas:
 | Ruta | Pantalla |
 |---|---|
 | `/ingresar`, `/registro` | Auth |
-| `/` | Mis recetas + buscador propio + filtro por tag |
-| `/explorar` | Búsqueda pública (pestañas Recetas / Usuarios) |
+| `/` | Mis recetas + buscador propio (`?q=`) + filtro por tag (`?tag=`) |
+| `/explorar` | Búsqueda pública (pestañas Recetas / Usuarios; `?q=&tab=&pagina=` en la URL; 250 ms de espera al escribir). Usuarios sin enlace hasta la Fase 6 |
 | `/recetas/nueva`, `/recetas/:id`, `/recetas/:id/editar` | Editor y detalle (selector −/+ de porciones, "Esta receta usa", "Usada en") |
-| `/tags/:tag` | Recetas con ese tag (mías + públicas) |
+| `/tags/:tag` | Recetas con ese tag: "Tuyas" (con sesión) y "Públicas" (de otras personas) |
 | `/colecciones`, `/colecciones/:id` | Mis colecciones / detalle |
 | `/@:nick` | Perfil público |
 | `/cuenta` | Cerrar sesión, eliminar cuenta |
@@ -562,6 +586,24 @@ Editor:
 18. **Memoria por píxeles**: presupuesto `MEDIA_MEMORIA_MB` con peso `ancho × alto × 10`
     en lugar de un límite por cantidad de procesos (acordado en la Fase 4).
 19. **Sesión y límite antes del cuerpo** en `POST /media` (acordado en la Fase 4).
+20. **Dentro de cada nivel de búsqueda, la más nueva primero** (no `ts_rank`): con palabras
+    comunes había que rankear todas las coincidencias (240–480 ms con 84k); por fecha se
+    recorre un índice ordenado y se corta en la página (< 1 ms). El orden nombre > tags >
+    ingredientes no cambia. Decisión confirmada en la Fase 5.
+21. **Errores de tipeo con corrector** en lugar de `%`/`<%` sobre los nombres (250–310 ms
+    con 670k públicas): vocabulario + nueva búsqueda + `correccion` en la respuesta, solo
+    si la exacta no trae nada. Decisión confirmada en la Fase 5.
+22. **La consulta se arma en Go** (`to_tsquery` con las palabras) y no con
+    `websearch_to_tsquery`: este no deja usar prefijo ni pesos, y así el usuario no puede
+    meter operadores.
+23. **Protecciones de la búsqueda pública**: 60/min por IP, `statement_timeout` de 2 s y
+    hasta 8 palabras (acordado en la Fase 5).
+24. **`409 receta_en_uso` cuenta hasta 1000** en visibles y ocultas; más allá, `masDe: true`
+    ("más de 1000"). Con 90k referencias, contar todo tardaba 120 ms. Decisión confirmada.
+25. **Autocompletado de `[[`** (sigue aparte de la búsqueda: es por nombre y con las propias
+    primero): propias por índice de usuario y después públicas de otros, en ventana o por
+    índice como la búsqueda, la más nueva primero (antes: por similitud, 108–141 ms con "sal").
+    Decisión confirmada.
 
 ## 14. Pendientes / a decidir más adelante
 
@@ -639,3 +681,16 @@ Editor:
   - El orden de la limpieza es fila → archivos (el plan decía archivos → fila): así una foto que
     se asocia mientras corre la limpieza no queda sin archivos.
   - `ResumenReceta.portada` sale de `fotos->0->>'mediaId'` en la misma query del listado (sin join).
+- **Fase 5 — decisiones tomadas sobre dudas del doc** (revisar si algo cambia):
+  - Varias palabras repartidas entre campos ("salsa" en el nombre y "tomate" en los
+    ingredientes) caen en el nivel 1: el nivel 3 exige todas en el nombre.
+  - Una consulta de solo stopwords ("de la") no encuentra por texto completo; queda el `LIKE` del nombre.
+  - `/mis/recetas?q=` no corrige errores de tipeo (el vocabulario es de las públicas).
+  - `/tags/:tag`: en "Públicas" no se repiten las propias (ya están en "Tuyas").
+  - El vocabulario del corrector se refresca cada hora: una palabra nueva tarda hasta una hora en corregirse.
+  - Postgres de `docker-compose.yml` con `shared_buffers=1GB effective_cache_size=4GB work_mem=16MB
+    maintenance_work_mem=512MB` (la VM de Docker necesita 6 GB o más). Medir con eso; en producción,
+    un Postgres administrado con al menos esa memoria.
+  - k6 corre por Docker (`grafana/k6:1.4.2`) contra una API en :8082 sin rate limit (sale de una sola IP).
+  - Migraciones 00006–00009: la 00006 quedó con índices que después no alcanzaron; en lugar de
+    editarla (ya estaba aplicada en la base de carga) se agregaron 00007–00009.

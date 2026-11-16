@@ -136,19 +136,23 @@ func (q *Queries) CicloDesde(ctx context.Context, recetaID uuid.UUID) ([]uuid.UU
 
 const contarUsadaEn = `-- name: ContarUsadaEn :one
 SELECT
-  count(*) FILTER (WHERE r.visibilidad = 'publica' OR r.usuario_id = $1)::int AS visibles,
-  count(*) FILTER (WHERE NOT (r.visibilidad = 'publica' OR r.usuario_id = $1))::int AS ocultas
-FROM receta_referencias rr
-JOIN recetas r ON r.id = rr.receta_id
-WHERE rr.referenciada_id = $2
-  AND r.eliminado_en IS NULL
-  AND r.usuario_id <> $3
+  (SELECT count(*) FROM (
+     SELECT 1 FROM receta_referencias rv JOIN recetas recv ON recv.id = rv.receta_id
+     WHERE rv.referenciada_id = $1 AND recv.eliminado_en IS NULL AND recv.usuario_id <> $2
+       AND (recv.visibilidad = 'publica' OR recv.usuario_id = $3)
+     LIMIT $4::int) AS v)::int AS visibles,
+  (SELECT count(*) FROM (
+     SELECT 1 FROM receta_referencias ro JOIN recetas reco ON reco.id = ro.receta_id
+     WHERE ro.referenciada_id = $1 AND reco.eliminado_en IS NULL AND reco.usuario_id <> $2
+       AND NOT (reco.visibilidad = 'publica' OR reco.usuario_id = $3)
+     LIMIT $4::int) AS o)::int AS ocultas
 `
 
 type ContarUsadaEnParams struct {
-	Viewer         uuid.UUID
 	ReferenciadaID uuid.UUID
 	ExcluirUsuario uuid.UUID
+	Viewer         uuid.UUID
+	Tope           int32
 }
 
 type ContarUsadaEnRow struct {
@@ -156,10 +160,17 @@ type ContarUsadaEnRow struct {
 	Ocultas  int32
 }
 
-// R7: cuántas recetas no borradas la usan, separadas en visibles / ocultas para el viewer.
-// excluir_usuario (o uuid nulo) saca las de ese usuario (al pasar a privada, las del dueño no cuentan).
+// R7: cuántas recetas no borradas la usan, separadas en visibles / ocultas para el viewer,
+// contando hasta @tope en cada una (el servicio pide tope + 1 para saber si hay "más de").
+// Sin tope, una base que usan 90k recetas tardaba 120 ms (Fase 5). excluir_usuario (o uuid
+// nulo) saca las de ese usuario (al pasar a privada, las del dueño no cuentan).
 func (q *Queries) ContarUsadaEn(ctx context.Context, arg ContarUsadaEnParams) (ContarUsadaEnRow, error) {
-	row := q.db.QueryRow(ctx, contarUsadaEn, arg.Viewer, arg.ReferenciadaID, arg.ExcluirUsuario)
+	row := q.db.QueryRow(ctx, contarUsadaEn,
+		arg.ReferenciadaID,
+		arg.ExcluirUsuario,
+		arg.Viewer,
+		arg.Tope,
+	)
 	var i ContarUsadaEnRow
 	err := row.Scan(&i.Visibles, &i.Ocultas)
 	return i, err
@@ -408,34 +419,33 @@ func (q *Queries) ReferenciablesPropias(ctx context.Context, arg ReferenciablesP
 	return items, nil
 }
 
-const referenciablesTodas = `-- name: ReferenciablesTodas :many
+const referenciablesPublicasIndice = `-- name: ReferenciablesPublicasIndice :many
 SELECT id, nombre, usuario_id
 FROM recetas
-WHERE eliminado_en IS NULL
+WHERE eliminado_en IS NULL AND visibilidad = 'publica'
   AND nombre_busqueda LIKE '%' || normalizar($1::text) || '%'
-  AND (visibilidad = 'publica' OR usuario_id = $2)
+  AND usuario_id <> $2
   AND id <> $3
-ORDER BY (usuario_id = $2) DESC, similarity(nombre_busqueda, normalizar($1::text)) DESC, nombre_busqueda, id
+ORDER BY actualizada_en DESC, id DESC
 LIMIT $4
 `
 
-type ReferenciablesTodasParams struct {
+type ReferenciablesPublicasIndiceParams struct {
 	Patron    string
 	UsuarioID uuid.UUID
 	Excluir   uuid.UUID
 	Limite    int32
 }
 
-type ReferenciablesTodasRow struct {
+type ReferenciablesPublicasIndiceRow struct {
 	ID        uuid.UUID
 	Nombre    string
 	UsuarioID uuid.UUID
 }
 
-// Autocompletado de [[ con q de 3+ caracteres: mías y públicas, con el índice trigram
-// recetas_nombre_trgm. Mías primero, después por parecido del nombre.
-func (q *Queries) ReferenciablesTodas(ctx context.Context, arg ReferenciablesTodasParams) ([]ReferenciablesTodasRow, error) {
-	rows, err := q.db.Query(ctx, referenciablesTodas,
+// Lo mismo por recetas_nombre_trgm_publica (el repositorio fuerza el bitmap scan).
+func (q *Queries) ReferenciablesPublicasIndice(ctx context.Context, arg ReferenciablesPublicasIndiceParams) ([]ReferenciablesPublicasIndiceRow, error) {
+	rows, err := q.db.Query(ctx, referenciablesPublicasIndice,
 		arg.Patron,
 		arg.UsuarioID,
 		arg.Excluir,
@@ -445,9 +455,65 @@ func (q *Queries) ReferenciablesTodas(ctx context.Context, arg ReferenciablesTod
 		return nil, err
 	}
 	defer rows.Close()
-	var items []ReferenciablesTodasRow
+	var items []ReferenciablesPublicasIndiceRow
 	for rows.Next() {
-		var i ReferenciablesTodasRow
+		var i ReferenciablesPublicasIndiceRow
+		if err := rows.Scan(&i.ID, &i.Nombre, &i.UsuarioID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const referenciablesPublicasVentana = `-- name: ReferenciablesPublicasVentana :many
+SELECT r.id, r.nombre, r.usuario_id
+FROM (SELECT id, usuario_id, visibilidad, basada_en_receta_id, basada_en_usuario_id, nombre, porciones_base, ingredientes, pasos, observaciones, fotos, tags, tags_busqueda, nombre_busqueda, ingredientes_busqueda, doc_busqueda, creada_en, actualizada_en, version, eliminado_en FROM recetas
+      WHERE eliminado_en IS NULL AND visibilidad = 'publica'
+      ORDER BY actualizada_en DESC, id DESC
+      LIMIT $1::int) r
+WHERE r.nombre_busqueda LIKE '%' || normalizar($2::text) || '%'
+  AND r.usuario_id <> $3::uuid
+  AND r.id <> $4::uuid
+ORDER BY r.actualizada_en DESC, r.id DESC
+LIMIT $5::int
+`
+
+type ReferenciablesPublicasVentanaParams struct {
+	Ventana   int32
+	Patron    string
+	UsuarioID uuid.UUID
+	Excluir   uuid.UUID
+	Limite    int32
+}
+
+type ReferenciablesPublicasVentanaRow struct {
+	ID        uuid.UUID
+	Nombre    string
+	UsuarioID uuid.UUID
+}
+
+// Autocompletado de [[ (q de 3+ caracteres), públicas de otros: entre las @ventana más
+// nuevas (recetas_publica_actualizada, ya ordenado), como la búsqueda (Fase 5). Si junta
+// @limite son exactamente las más nuevas que coinciden; si no, ReferenciablesPublicasIndice.
+func (q *Queries) ReferenciablesPublicasVentana(ctx context.Context, arg ReferenciablesPublicasVentanaParams) ([]ReferenciablesPublicasVentanaRow, error) {
+	rows, err := q.db.Query(ctx, referenciablesPublicasVentana,
+		arg.Ventana,
+		arg.Patron,
+		arg.UsuarioID,
+		arg.Excluir,
+		arg.Limite,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ReferenciablesPublicasVentanaRow
+	for rows.Next() {
+		var i ReferenciablesPublicasVentanaRow
 		if err := rows.Scan(&i.ID, &i.Nombre, &i.UsuarioID); err != nil {
 			return nil, err
 		}

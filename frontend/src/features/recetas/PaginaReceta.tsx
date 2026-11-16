@@ -4,8 +4,8 @@ import { Link, useLocation, useNavigate, useParams } from "react-router";
 import type { Receta } from "../../api/cliente";
 import { mostrarNick } from "../../shared/reglas/nick";
 import { cantidadMostrada } from "../../shared/reglas/escalado";
-import { mostrarTag } from "../../shared/reglas/tags";
 import { claseBotonSecundario } from "../../shared/ui/estilos";
+import { ListaTags } from "../../shared/ui/Tag";
 import { useYo } from "../auth/useYo";
 import { useCambiarVisibilidad, useEliminarReceta, useReceta } from "./api";
 import { DialogoEnUso } from "./DialogoEnUso";
@@ -91,15 +91,7 @@ function Detalle({ receta, esMia }: { receta: Receta; esMia: boolean }) {
           <EtiquetaVisibilidad visibilidad={receta.visibilidad} />
         </div>
         <p className="text-sm text-stone-500">por {mostrarNick(receta.autor.nick)}</p>
-        {receta.tags.length > 0 && (
-          <ul aria-label="Tags" className="flex flex-wrap gap-2">
-            {receta.tags.map((t) => (
-              <li key={t} className="rounded-full bg-orange-100 px-3 py-0.5 text-sm text-orange-900">
-                {mostrarTag(t)}
-              </li>
-            ))}
-          </ul>
-        )}
+        <ListaTags tags={receta.tags} />
         {esMia && <Acciones receta={receta} />}
       </header>
 

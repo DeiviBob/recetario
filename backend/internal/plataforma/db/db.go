@@ -27,6 +27,9 @@ func Conectar(ctx context.Context, url string) (*pgxpool.Pool, error) {
 	if err != nil {
 		return nil, fmt.Errorf("parsear DATABASE_URL: %w", err)
 	}
+	// JIT no ayuda en consultas cortas como las de esta app: en la carga de la
+	// Fase 5 compilar costaba más que ejecutar (hasta ~175 ms en una búsqueda).
+	cfg.ConnConfig.RuntimeParams["jit"] = "off"
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("crear pool: %w", err)

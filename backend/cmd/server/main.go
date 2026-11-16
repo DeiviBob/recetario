@@ -58,7 +58,7 @@ func correr() error {
 		return err
 	}
 	defer func() { _ = a.cerrar() }()
-	go limpiarMedia(ctx, a.media, logger)
+	go tareasDeFondo(ctx, a, logger)
 
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,

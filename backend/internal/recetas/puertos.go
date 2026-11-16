@@ -60,7 +60,8 @@ type Repositorio interface {
 	UsadaEn(ctx context.Context, referenciada, viewer, antesDe uuid.UUID, limite int) ([]RecetaDe, error)
 	// ContarUsadaEn cuenta las recetas no borradas que usan referenciada (sin las de
 	// excluirUsuario; uuid.Nil = no excluye), separadas en visibles y ocultas para viewer.
-	ContarUsadaEn(ctx context.Context, referenciada, viewer, excluirUsuario uuid.UUID) (visibles, ocultas int, err error)
+	// Cuenta hasta tope en cada categoría (pedir uno de más para saber si hay más).
+	ContarUsadaEn(ctx context.Context, referenciada, viewer, excluirUsuario uuid.UUID, tope int) (visibles, ocultas int, err error)
 	// UsadaEnVisibles son las primeras de ContarUsadaEn que viewer puede ver.
 	UsadaEnVisibles(ctx context.Context, referenciada, viewer, excluirUsuario uuid.UUID, limite int) ([]ResumenRef, error)
 	// Referenciables busca por nombre (patrón LIKE ya escapado) recetas que usuario
@@ -80,6 +81,12 @@ type RecetaDe struct {
 // las que no se pueden usar (ajenas, inexistentes o de otra receta).
 type Fotos interface {
 	Asociar(ctx context.Context, usuario, recetaID uuid.UUID, mediaIDs []uuid.UUID) (invalidos []uuid.UUID, err error)
+}
+
+// Buscador es la búsqueda en mis recetas (lo implementa busqueda.Servicio, con la
+// misma lógica que la búsqueda pública, ARQUITECTURA §6). q (texto o #tag) o tag.
+type Buscador interface {
+	BuscarMias(ctx context.Context, usuario uuid.UUID, q, tag string, pagina int) ([]Resumen, bool, error)
 }
 
 // Autores da el nick visible del autor de una receta (lo implementa el módulo

@@ -106,7 +106,7 @@ func nuevoEntorno(t *testing.T) *entorno {
 	a := &autores{}
 	r := &reloj{t: time.Now().UTC().Truncate(time.Second)}
 	f := &fotosFalsas{duenos: map[uuid.UUID]uuid.UUID{}, receta: map[uuid.UUID]uuid.UUID{}}
-	return &entorno{pool: pool, svc: recetas.NuevoServicio(postgres.NuevoRepositorio(pool), a, f, r.ahora), autores: a, fotos: f}
+	return &entorno{pool: pool, svc: recetas.NuevoServicio(postgres.NuevoRepositorio(pool), a, f, nil, r.ahora), autores: a, fotos: f}
 }
 
 // usuario crea una fila en usuarios (los tests de recetas no pasan por el registro).

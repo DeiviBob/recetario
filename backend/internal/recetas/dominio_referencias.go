@@ -194,12 +194,19 @@ var ErrRecetaEnUso = nuevoError("receta_en_uso")
 // UsadaEnMax es cuántas recetas que la usan se listan en el 409 receta_en_uso.
 const UsadaEnMax = 20
 
+// UsadaEnTope es hasta cuánto se cuentan las visibles y las ocultas del 409: con
+// 90k referencias, contarlas todas tardaba 120 ms (Fase 5). Lo que importa es que
+// se usa mucho, no el número exacto: más allá, MasDe.
+const UsadaEnTope = 1000
+
 // RecetaEnUso es ErrRecetaEnUso con las recetas que la usan: hasta UsadaEnMax de
 // las que el dueño puede ver, el total de visibles y cuántas no ve.
 type RecetaEnUso struct {
 	UsadaEn  []ResumenRef
 	Visibles int
 	Ocultas  int
+	// MasDe: Visibles u Ocultas llegó a UsadaEnTope y en realidad son más.
+	MasDe bool
 }
 
 func (e *RecetaEnUso) Error() string { return ErrRecetaEnUso.Error() }
