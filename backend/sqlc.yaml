@@ -1,0 +1,15 @@
+version: "2"
+sql:
+  # Un bloque por paquete con queries. Todos comparten el esquema de migrations/.
+  - engine: postgresql
+    schema: migrations
+    queries: internal/plataforma/salud/postgres/queries.sql
+    gen:
+      go:
+        package: postgres
+        out: internal/plataforma/salud/postgres
+        sql_package: pgx/v5
+        output_db_file_name: db.gen.go
+        output_models_file_name: models.gen.go
+        output_files_suffix: .gen
+        emit_interface: false

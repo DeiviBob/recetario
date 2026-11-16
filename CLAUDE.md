@@ -20,7 +20,7 @@ Si el spec y `ARQUITECTURA.md` §13 ("Ajustes al spec") no coinciden, manda §13
 ## Stack
 
 - **Backend**: Go (última estable), `net/http` + `chi`, `oapi-codegen` (strict server),
-  PostgreSQL 17 (`citext`, `unaccent`, `pg_trgm`), `pgx/v5`, `sqlc`, `goose`, `log/slog`,
+  PostgreSQL 17 (`unaccent`, `pg_trgm`), `pgx/v5`, `sqlc`, `goose`, `log/slog`,
   `golang.org/x/crypto/argon2` (argon2id), `disintegration/imaging` para fotos.
 - **Frontend**: Vite + React + TypeScript (strict), React Router, TanStack Query,
   `openapi-fetch` + `openapi-typescript`, Tailwind CSS. SPA, sin SSR.

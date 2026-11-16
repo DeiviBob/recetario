@@ -1,0 +1,85 @@
+openapi: 3.0.3
+info:
+  title: Recetario API
+  version: 0.1.0
+  description: |
+    API del Recetario. Todas las rutas cuelgan de `/api/v1`.
+    Los errores se devuelven como `application/problem+json` (RFC 9457) con un
+    campo `codigo` estable; el front decide el mensaje por `codigo`.
+servers:
+  - url: /api/v1
+
+tags:
+  - name: salud
+    description: Estado del servicio.
+
+paths:
+  /salud:
+    get:
+      tags: [salud]
+      operationId: obtenerSalud
+      summary: Healthcheck (API + base de datos)
+      responses:
+        "200":
+          description: El servicio y la base de datos responden.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Salud"
+        "503":
+          $ref: "#/components/responses/NoDisponible"
+
+components:
+  schemas:
+    Salud:
+      type: object
+      required: [estado]
+      properties:
+        estado:
+          type: string
+          enum: [ok]
+
+    Problema:
+      description: Error en formato RFC 9457.
+      type: object
+      required: [type, title, status, codigo]
+      properties:
+        type:
+          type: string
+          example: about:blank
+        title:
+          type: string
+          description: Resumen legible (no usar para decidir lógica).
+        status:
+          type: integer
+        codigo:
+          type: string
+          description: Código estable del error.
+          example: servicio_no_disponible
+        detalle:
+          type: object
+          additionalProperties: true
+          description: Datos extra según el código.
+        errores:
+          type: array
+          items:
+            $ref: "#/components/schemas/ErrorCampo"
+
+    ErrorCampo:
+      type: object
+      required: [campo, codigo]
+      properties:
+        campo:
+          type: string
+          example: ingredientes[2].cantidad
+        codigo:
+          type: string
+          example: cantidad_invalida
+
+  responses:
+    NoDisponible:
+      description: El servicio no está disponible.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problema"

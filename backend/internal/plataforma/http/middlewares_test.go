@@ -1,0 +1,176 @@
+package http
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+
+	plog "recetario/internal/plataforma/log"
+)
+
+func leerProblema(t *testing.T, res *http.Response) Problema {
+	t.Helper()
+	if ct := res.Header.Get("Content-Type"); ct != TipoProblema {
+		t.Fatalf("Content-Type = %q, se esperaba %q", ct, TipoProblema)
+	}
+	var p Problema
+	if err := json.NewDecoder(res.Body).Decode(&p); err != nil {
+		t.Fatalf("decodificar problema: %v", err)
+	}
+	if p.Status != res.StatusCode {
+		t.Errorf("status del cuerpo %d != status HTTP %d", p.Status, res.StatusCode)
+	}
+	return p
+}
+
+func routerDePrueba(logs io.Writer) http.Handler {
+	logger := plog.Nuevo(logs, slog.LevelDebug)
+	return NuevoRouter(logger, func(r chi.Router) {
+		r.Get("/panico", func(http.ResponseWriter, *http.Request) { panic("boom") })
+		r.Post("/eco", func(w http.ResponseWriter, r *http.Request) {
+			if _, err := io.ReadAll(r.Body); err != nil {
+				EscribirError(logger, w, r, err)
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+		})
+		r.Post("/media", func(w http.ResponseWriter, r *http.Request) {
+			if _, err := io.Copy(io.Discard, r.Body); err != nil {
+				EscribirError(logger, w, r, err)
+				return
+			}
+			w.WriteHeader(http.StatusOK)
+		})
+		r.Get("/ok", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok") })
+	})
+}
+
+func hacer(t *testing.T, h http.Handler, req *http.Request) *http.Response {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec.Result()
+}
+
+func TestRutaInexistenteEsProblema404(t *testing.T) {
+	res := hacer(t, routerDePrueba(io.Discard), httptest.NewRequest(http.MethodGet, "/api/v1/nada", nil))
+	if res.StatusCode != http.StatusNotFound {
+		t.Fatalf("status = %d", res.StatusCode)
+	}
+	if p := leerProblema(t, res); p.Codigo != CodigoNoEncontrado {
+		t.Errorf("codigo = %q", p.Codigo)
+	}
+}
+
+func TestMetodoNoPermitidoEsProblema405(t *testing.T) {
+	res := hacer(t, routerDePrueba(io.Discard), httptest.NewRequest(http.MethodDelete, "/api/v1/ok", nil))
+	if res.StatusCode != http.StatusMethodNotAllowed {
+		t.Fatalf("status = %d", res.StatusCode)
+	}
+	if p := leerProblema(t, res); p.Codigo != CodigoMetodoNoPermitido {
+		t.Errorf("codigo = %q", p.Codigo)
+	}
+}
+
+func TestPanicEsProblema500YSeRegistra(t *testing.T) {
+	var logs bytes.Buffer
+	res := hacer(t, routerDePrueba(&logs), httptest.NewRequest(http.MethodGet, "/api/v1/panico", nil))
+	if res.StatusCode != http.StatusInternalServerError {
+		t.Fatalf("status = %d", res.StatusCode)
+	}
+	if p := leerProblema(t, res); p.Codigo != CodigoErrorInterno {
+		t.Errorf("codigo = %q", p.Codigo)
+	}
+	if !strings.Contains(logs.String(), `"panic":"boom"`) {
+		t.Errorf("el panic no quedó en el log: %s", logs.String())
+	}
+}
+
+func TestRequestIDEnRespuestaYLogDeAcceso(t *testing.T) {
+	var logs bytes.Buffer
+	res := hacer(t, routerDePrueba(&logs), httptest.NewRequest(http.MethodGet, "/api/v1/ok", nil))
+	id := res.Header.Get(HeaderRequestID)
+	if len(id) != 36 {
+		t.Fatalf("request id = %q, se esperaba un uuid", id)
+	}
+	var linea map[string]any
+	if err := json.Unmarshal(bytes.TrimSpace(logs.Bytes()), &linea); err != nil {
+		t.Fatalf("el log no es JSON: %v (%s)", err, logs.String())
+	}
+	if linea["request_id"] != id || linea["status"] != float64(200) || linea["ruta"] != "/api/v1/ok" {
+		t.Errorf("log de acceso incompleto: %v", linea)
+	}
+	if hora, _ := linea["time"].(string); !strings.HasSuffix(hora, "Z") {
+		t.Errorf("la hora del log no está en UTC: %q", hora)
+	}
+}
+
+func TestRequestIDEntranteSeRespetaSiEsRazonable(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/ok", nil)
+	req.Header.Set(HeaderRequestID, "abc-123")
+	if got := hacer(t, routerDePrueba(io.Discard), req).Header.Get(HeaderRequestID); got != "abc-123" {
+		t.Errorf("request id = %q", got)
+	}
+	req.Header.Set(HeaderRequestID, "con espacios\n")
+	if got := hacer(t, routerDePrueba(io.Discard), req).Header.Get(HeaderRequestID); got == "con espacios\n" {
+		t.Error("se aceptó un request id con caracteres no imprimibles")
+	}
+}
+
+func TestCuerpoDeMasDe1MBEsProblema413(t *testing.T) {
+	grande := bytes.Repeat([]byte("a"), LimiteCuerpoBytes+1)
+	for _, conLargo := range []bool{true, false} {
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/eco", bytes.NewReader(grande))
+		if !conLargo {
+			req.ContentLength = -1 // chunked: el límite lo aplica MaxBytesReader al leer
+		}
+		res := hacer(t, routerDePrueba(io.Discard), req)
+		if res.StatusCode != http.StatusRequestEntityTooLarge {
+			t.Fatalf("conLargo=%v: status = %d", conLargo, res.StatusCode)
+		}
+		if p := leerProblema(t, res); p.Codigo != CodigoCuerpoMuyGrande {
+			t.Errorf("codigo = %q", p.Codigo)
+		}
+	}
+}
+
+func TestMediaNoTieneElLimiteDe1MB(t *testing.T) {
+	grande := bytes.Repeat([]byte("a"), 2*LimiteCuerpoBytes)
+	res := hacer(t, routerDePrueba(io.Discard), httptest.NewRequest(http.MethodPost, "/api/v1/media", bytes.NewReader(grande)))
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d", res.StatusCode)
+	}
+}
+
+func TestTimeoutEsProblema503(t *testing.T) {
+	h := Timeout(20 * time.Millisecond)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
+	res := hacer(t, h, httptest.NewRequest(http.MethodGet, "/x", nil))
+	if res.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d", res.StatusCode)
+	}
+	if p := leerProblema(t, res); p.Codigo != CodigoTiempoAgotado {
+		t.Errorf("codigo = %q", p.Codigo)
+	}
+}
+
+func TestPlazoDelRouterEs10Segundos(t *testing.T) {
+	var plazo time.Duration
+	h := Timeout(PlazoSolicitud)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		d, _ := r.Context().Deadline()
+		plazo = time.Until(d)
+	}))
+	hacer(t, h, httptest.NewRequest(http.MethodGet, "/x", nil))
+	if plazo <= 9*time.Second || plazo > 10*time.Second {
+		t.Errorf("plazo = %v, se esperaban ~10 s", plazo)
+	}
+}

@@ -25,7 +25,7 @@ Go API ── usuarios ─ recetas ─ colecciones ─ busqueda ─ media
       │                                            │
       ▼                                            ▼
  PostgreSQL 17                              Almacén de archivos
- (citext, unaccent, pg_trgm)                (disco local en dev; interfaz lista para S3)
+ (unaccent, pg_trgm)                        (disco local en dev; interfaz lista para S3)
 ```
 
 ## 2. Módulos
@@ -45,14 +45,18 @@ Borrado de cuenta (§9) es un caso de uso de `usuarios` que llama a
 
 ## 3. Modelo de datos
 
-Extensiones: `citext`, `unaccent`, `pg_trgm`.
+Extensiones: `unaccent`, `pg_trgm`. (No se usa `citext`: el nick se guarda
+siempre en minúsculas y un `CHECK` lo garantiza.)
 Función `normalizar(text)` = `lower(unaccent(text))`, declarada `IMMUTABLE`
-(wrapper sobre `unaccent('unaccent', …)`) para poder indexarla.
+para poder indexarla. Llama a `public.unaccent('public.unaccent'::regdictionary, …)`
+con esquema y diccionario explícitos: `unaccent(text)` a secas es `STABLE` porque
+depende del `search_path`.
 
 ```sql
 usuarios (
   id            uuid PK,
-  nick          citext UNIQUE NOT NULL,      -- sin '@'; ^[a-z0-9_]{3,30}$
+  nick          text UNIQUE NOT NULL         -- sin '@', siempre en minúsculas
+                CHECK (nick ~ '^[a-z0-9_]{3,30}$'),
   password_hash text NULL,                   -- NULL = no puede ingresar (anónimo / eliminado)
   creado_en     timestamptz NOT NULL,
   eliminado_en  timestamptz NULL
@@ -368,6 +372,14 @@ Prefijo `/api/v1`. Autenticación por cookie salvo donde se indica "público".
 
 Las escrituras de recetas y colecciones mandan `version`; respuesta `409` si no coincide.
 
+**Código generado:** cada operación lleva el tag de su módulo. Hay una config de
+oapi-codegen por tag en `backend/oapi-codegen/<tag>.yaml` (`include-tags`) que genera
+el strict server en `internal/<módulo>/http/api.gen.go`; `cmd/server` monta todos en
+`/api/v1`. Los schemas comunes (`Problema`) se repiten en cada paquete generado.
+`salud` vive en `internal/plataforma/salud/` porque no es un módulo de dominio.
+sqlc, goose y oapi-codegen se registran como `go tool` en un módulo aparte
+(`backend/tools/go.mod`) para no mezclar sus dependencias con las del servidor.
+
 ## 11. Errores
 
 `application/problem+json`:
@@ -419,4 +431,6 @@ Editor:
 - Recuperación de contraseña (en el MVP no hay). Opciones para después: códigos de recuperación o email opcional.
 - Moderación / denuncias de recetas públicas.
 - Redis (sesiones, rate limit) y S3 cuando haya más de una instancia.
+- Timeout de 10 s por solicitud (Fase 0) es global: revisar en la Fase 4 si alcanza
+  para `POST /media` (hasta 10 MB + redimensionado) o si `/media` necesita uno propio.
 - App móvil: la API ya es independiente del front; el escalado está documentado para replicarlo.

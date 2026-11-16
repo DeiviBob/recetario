@@ -7,19 +7,20 @@ verde y los criterios marcados. Debajo de cada fase hay un prompt sugerido para 
 
 ## Fase 0 — Esqueleto
 
-- [ ] Monorepo con la estructura de `CLAUDE.md`.
-- [ ] `docker-compose.yml` con Postgres 17; `Makefile` con todos los comandos de `CLAUDE.md`.
-- [ ] Backend: `cmd/server`, `plataforma/` (config por env, pool pgx, slog JSON,
+- [x] Monorepo con la estructura de `CLAUDE.md`.
+- [x] `docker-compose.yml` con Postgres 17; `Makefile` con todos los comandos de `CLAUDE.md`.
+- [x] Backend: `cmd/server`, `plataforma/` (config por env, pool pgx, slog JSON,
       middlewares: request id, recover, log de acceso, timeout 10 s, límite de body 1 MB salvo `/media`).
-- [ ] Migración 0001: extensiones, función `normalizar`, tabla `usuarios` con fila `anonimo`.
-- [ ] `api/openapi.yaml` con `GET /salud`; `oapi-codegen` y `sqlc` cableados en `make gen`.
-- [ ] Respuestas de error problem+json centralizadas.
-- [ ] Frontend: Vite + React + TS strict + Tailwind + React Router + TanStack Query;
+- [x] Migración 0001: extensiones, función `normalizar`, tabla `usuarios` con fila `anonimo`.
+- [x] `api/openapi.yaml` con `GET /salud`; `oapi-codegen` y `sqlc` cableados en `make gen`.
+- [x] Respuestas de error problem+json centralizadas.
+- [x] Frontend: Vite + React + TS strict + Tailwind + React Router + TanStack Query;
       proxy `/api` → `:8080`; cliente `openapi-fetch` con tipos generados; layout base.
-- [ ] `testdata/compartido/` ya viene con los casos. Armar el lector de casos en Go y en TS (helper de test) y un test que recorra `nick.json`.
-- [ ] golangci-lint, eslint, Vitest, Playwright configurados (un test trivial cada uno).
+- [x] `testdata/compartido/` ya viene con los casos. Armar el lector de casos en Go y en TS (helper de test) y un test que recorra `nick.json`.
+- [x] golangci-lint, eslint, Vitest, Playwright configurados (un test trivial cada uno).
 
 **Aceptación:** `make db-up migrate gen back` y `make front` muestran una página que llama a `/api/v1/salud` y dice "OK".
+✅ Verificado el 2026-11-16 contra Postgres real (y estado de error con la API apagada). `make lint test` en verde.
 
 > Prompt: *"Leé CLAUDE.md y docs/PLAN.md. Hacé la Fase 0. Proponé primero el plan y la lista de dependencias con versión."*
 

@@ -1,0 +1,11 @@
+# Genera el strict server del tag "salud". Cada módulo tiene su propia config
+# con include-tags y su propio paquete http/ (ver ARQUITECTURA §10).
+package: http
+output: internal/plataforma/salud/http/api.gen.go
+generate:
+  chi-server: true
+  strict-server: true
+  models: true
+output-options:
+  include-tags: [salud]
+  skip-prune: false

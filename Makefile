@@ -1,0 +1,81 @@
+# Recetario — comandos de desarrollo. Ver CLAUDE.md.
+# Se pueden sobrescribir con variables de entorno o un archivo .env (ver .env.example).
+
+-include .env
+export
+
+DATABASE_URL ?= postgres://recetario:recetario@localhost:5432/recetario?sslmode=disable
+HTTP_ADDR    ?= :8080
+ENTORNO      ?= dev
+LOG_NIVEL    ?= info
+
+# Herramientas Go registradas con `go tool` en backend/tools/go.mod (módulo aparte
+# para no mezclar el grafo de dependencias de sqlc con el del servidor).
+GO_TOOL      := cd backend && go tool -modfile=tools/go.mod
+GOOSE        := $(GO_TOOL) goose -dir migrations postgres "$(DATABASE_URL)"
+GOLANGCI     := golangci-lint
+OAPI_CONFIGS := $(wildcard backend/oapi-codegen/*.yaml)
+
+.PHONY: help setup db-up db-down migrate migrate-down migration gen back front \
+        test test-back test-front test-e2e lint lint-back lint-front seed
+
+help: ## Lista los comandos
+	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-14s %s\n", $$1, $$2}'
+
+setup: ## Descarga dependencias (Go, npm) y el navegador de Playwright
+	cd backend && go mod download && go mod download -modfile=tools/go.mod
+	cd frontend && npm ci && npx playwright install chromium
+
+db-up: ## Levanta Postgres 17 (docker compose) y espera a que esté sano
+	docker compose up -d --wait db
+
+db-down: ## Apaga Postgres (los datos quedan en el volumen)
+	docker compose down
+
+migrate: ## Aplica las migraciones pendientes (goose)
+	$(GOOSE) up
+
+migrate-down: ## Revierte la última migración
+	$(GOOSE) down
+
+migration: ## Crea una migración nueva: make migration name=crear_sesiones
+	@test -n "$(name)" || (echo "Uso: make migration name=descripcion_corta" && exit 1)
+	$(GO_TOOL) goose -dir migrations -s create $(name) sql
+
+gen: ## Genera código: sqlc + oapi-codegen + tipos TS del contrato
+	$(GO_TOOL) sqlc generate
+	@for cfg in $(OAPI_CONFIGS); do \
+		echo "oapi-codegen $$cfg"; \
+		(cd backend && go tool -modfile=tools/go.mod oapi-codegen -config $${cfg#backend/} ../api/openapi.yaml) || exit 1; \
+	done
+	cd frontend && npm run --silent gen
+
+back: ## Corre la API en :8080
+	cd backend && go run ./cmd/server
+
+front: ## Corre Vite en :5173 (proxy /api → :8080)
+	cd frontend && npm run dev
+
+test: test-back test-front test-e2e ## Tests de back (necesita Docker) y front (Vitest + Playwright)
+
+test-back:
+	cd backend && go test ./...
+
+test-front:
+	cd frontend && npm test
+
+test-e2e:
+	cd frontend && npm run test:e2e
+
+lint: lint-back lint-front ## golangci-lint + eslint + tsc --noEmit
+
+lint-back:
+	@$(GOLANGCI) version 2>/dev/null | grep -q 'version 2\.' || \
+		(echo "Se necesita golangci-lint v2 (brew install golangci-lint)" && exit 1)
+	cd backend && $(GOLANGCI) run --config ../.golangci.yml ./...
+
+lint-front:
+	cd frontend && npm run --silent lint && npm run --silent typecheck
+
+seed: ## Datos de prueba (se implementa en la Fase 5)
+	@echo "make seed: pendiente, se implementa en la Fase 5 (docs/PLAN.md)." && exit 1

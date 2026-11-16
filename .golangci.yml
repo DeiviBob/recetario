@@ -1,0 +1,173 @@
+# golangci-lint v2. Se corre desde backend/ con `make lint`.
+version: "2"
+
+run:
+  timeout: 5m
+
+linters:
+  default: standard        # errcheck, govet, ineffassign, staticcheck, unused
+  enable:
+    - bodyclose
+    - depguard
+    - errorlint
+    - gosec
+    - noctx
+    - nolintlint
+    - revive
+    - sloglint
+    - usestdlibvars
+  settings:
+    revive:
+      rules:
+        - name: exported
+          arguments: ["disableStutteringCheck"]
+        - name: package-comments
+        - name: error-strings
+        - name: errorf
+        - name: context-as-argument
+        - name: error-return
+        - name: unused-parameter
+    sloglint:
+      kv-only: true
+      context: scope
+    depguard:
+      rules:
+        # CLAUDE.md regla 2: dominio.go es puro, sin infraestructura.
+        dominio-puro:
+          list-mode: lax
+          files:
+            - "**/internal/*/dominio.go"
+          deny:
+            - pkg: "net/http"
+              desc: "dominio.go no importa http (CLAUDE.md regla 2)"
+            - pkg: "database/sql"
+              desc: "dominio.go no importa infraestructura de base"
+            - pkg: "github.com/jackc/pgx"
+              desc: "dominio.go no importa pgx (CLAUDE.md regla 2)"
+            - pkg: "github.com/go-chi"
+              desc: "dominio.go no importa el router"
+            - pkg: "recetario/internal/plataforma/db"
+              desc: "dominio.go no importa la capa de base"
+            - pkg: "recetario/internal/plataforma/http"
+              desc: "dominio.go no importa la capa http"
+        # CLAUDE.md regla 1: un módulo no importa postgres/ ni http/ de otro.
+        modulo-usuarios:
+          list-mode: lax
+          files:
+            - "**/internal/usuarios/**"
+          deny:
+            - pkg: "recetario/internal/recetas/postgres"
+              desc: "un módulo no importa postgres/ de otro; usá la interfaz de recetas/puertos.go (CLAUDE.md regla 1)"
+            - pkg: "recetario/internal/recetas/http"
+              desc: "un módulo no importa http/ de otro; usá la interfaz de recetas/puertos.go (CLAUDE.md regla 1)"
+            - pkg: "recetario/internal/colecciones/postgres"
+              desc: "un módulo no importa postgres/ de otro; usá la interfaz de colecciones/puertos.go (CLAUDE.md regla 1)"
+            - pkg: "recetario/internal/colecciones/http"
+              desc: "un módulo no importa http/ de otro; usá la interfaz de colecciones/puertos.go (CLAUDE.md regla 1)"
+            - pkg: "recetario/internal/busqueda/postgres"
+              desc: "un módulo no importa postgres/ de otro; usá la interfaz de busqueda/puertos.go (CLAUDE.md regla 1)"
+            - pkg: "recetario/internal/busqueda/http"
+              desc: "un módulo no importa http/ de otro; usá la interfaz de busqueda/puertos.go (CLAUDE.md regla 1)"
+            - pkg: "recetario/internal/media/postgres"
+              desc: "un módulo no importa postgres/ de otro; usá la interfaz de media/puertos.go (CLAUDE.md regla 1)"
+            - pkg: "recetario/internal/media/http"
+              desc: "un módulo no importa http/ de otro; usá la interfaz de media/puertos.go (CLAUDE.md regla 1)"
+        modulo-recetas:
+          list-mode: lax
+          files:
+            - "**/internal/recetas/**"
+          deny:
+            - pkg: "recetario/internal/usuarios/postgres"
+              desc: "un módulo no importa postgres/ de otro; usá la interfaz de usuarios/puertos.go (CLAUDE.md regla 1)"
+            - pkg: "recetario/internal/usuarios/http"
+              desc: "un módulo no importa http/ de otro; usá la interfaz de usuarios/puertos.go (CLAUDE.md regla 1)"
+            - pkg: "recetario/internal/colecciones/postgres"
+              desc: "un módulo no importa postgres/ de otro; usá la interfaz de colecciones/puertos.go (CLAUDE.md regla 1)"
+            - pkg: "recetario/internal/colecciones/http"
+              desc: "un módulo no importa http/ de otro; usá la interfaz de colecciones/puertos.go (CLAUDE.md regla 1)"
+            - pkg: "recetario/internal/busqueda/postgres"
+              desc: "un módulo no importa postgres/ de otro; usá la interfaz de busqueda/puertos.go (CLAUDE.md regla 1)"
+            - pkg: "recetario/internal/busqueda/http"
+              desc: "un módulo no importa http/ de otro; usá la interfaz de busqueda/puertos.go (CLAUDE.md regla 1)"
+            - pkg: "recetario/internal/media/postgres"
+              desc: "un módulo no importa postgres/ de otro; usá la interfaz de media/puertos.go (CLAUDE.md regla 1)"
+            - pkg: "recetario/internal/media/http"
+              desc: "un módulo no importa http/ de otro; usá la interfaz de media/puertos.go (CLAUDE.md regla 1)"
+        modulo-colecciones:
+          list-mode: lax
+          files:
+            - "**/internal/colecciones/**"
+          deny:
+            - pkg: "recetario/internal/usuarios/postgres"
+              desc: "un módulo no importa postgres/ de otro; usá la interfaz de usuarios/puertos.go (CLAUDE.md regla 1)"
+            - pkg: "recetario/internal/usuarios/http"
+              desc: "un módulo no importa http/ de otro; usá la interfaz de usuarios/puertos.go (CLAUDE.md regla 1)"
+            - pkg: "recetario/internal/recetas/postgres"
+              desc: "un módulo no importa postgres/ de otro; usá la interfaz de recetas/puertos.go (CLAUDE.md regla 1)"
+            - pkg: "recetario/internal/recetas/http"
+              desc: "un módulo no importa http/ de otro; usá la interfaz de recetas/puertos.go (CLAUDE.md regla 1)"
+            - pkg: "recetario/internal/busqueda/postgres"
+              desc: "un módulo no importa postgres/ de otro; usá la interfaz de busqueda/puertos.go (CLAUDE.md regla 1)"
+            - pkg: "recetario/internal/busqueda/http"
+              desc: "un módulo no importa http/ de otro; usá la interfaz de busqueda/puertos.go (CLAUDE.md regla 1)"
+            - pkg: "recetario/internal/media/postgres"
+              desc: "un módulo no importa postgres/ de otro; usá la interfaz de media/puertos.go (CLAUDE.md regla 1)"
+            - pkg: "recetario/internal/media/http"
+              desc: "un módulo no importa http/ de otro; usá la interfaz de media/puertos.go (CLAUDE.md regla 1)"
+        modulo-busqueda:
+          list-mode: lax
+          files:
+            - "**/internal/busqueda/**"
+          deny:
+            - pkg: "recetario/internal/usuarios/postgres"
+              desc: "un módulo no importa postgres/ de otro; usá la interfaz de usuarios/puertos.go (CLAUDE.md regla 1)"
+            - pkg: "recetario/internal/usuarios/http"
+              desc: "un módulo no importa http/ de otro; usá la interfaz de usuarios/puertos.go (CLAUDE.md regla 1)"
+            - pkg: "recetario/internal/recetas/postgres"
+              desc: "un módulo no importa postgres/ de otro; usá la interfaz de recetas/puertos.go (CLAUDE.md regla 1)"
+            - pkg: "recetario/internal/recetas/http"
+              desc: "un módulo no importa http/ de otro; usá la interfaz de recetas/puertos.go (CLAUDE.md regla 1)"
+            - pkg: "recetario/internal/colecciones/postgres"
+              desc: "un módulo no importa postgres/ de otro; usá la interfaz de colecciones/puertos.go (CLAUDE.md regla 1)"
+            - pkg: "recetario/internal/colecciones/http"
+              desc: "un módulo no importa http/ de otro; usá la interfaz de colecciones/puertos.go (CLAUDE.md regla 1)"
+            - pkg: "recetario/internal/media/postgres"
+              desc: "un módulo no importa postgres/ de otro; usá la interfaz de media/puertos.go (CLAUDE.md regla 1)"
+            - pkg: "recetario/internal/media/http"
+              desc: "un módulo no importa http/ de otro; usá la interfaz de media/puertos.go (CLAUDE.md regla 1)"
+        modulo-media:
+          list-mode: lax
+          files:
+            - "**/internal/media/**"
+          deny:
+            - pkg: "recetario/internal/usuarios/postgres"
+              desc: "un módulo no importa postgres/ de otro; usá la interfaz de usuarios/puertos.go (CLAUDE.md regla 1)"
+            - pkg: "recetario/internal/usuarios/http"
+              desc: "un módulo no importa http/ de otro; usá la interfaz de usuarios/puertos.go (CLAUDE.md regla 1)"
+            - pkg: "recetario/internal/recetas/postgres"
+              desc: "un módulo no importa postgres/ de otro; usá la interfaz de recetas/puertos.go (CLAUDE.md regla 1)"
+            - pkg: "recetario/internal/recetas/http"
+              desc: "un módulo no importa http/ de otro; usá la interfaz de recetas/puertos.go (CLAUDE.md regla 1)"
+            - pkg: "recetario/internal/colecciones/postgres"
+              desc: "un módulo no importa postgres/ de otro; usá la interfaz de colecciones/puertos.go (CLAUDE.md regla 1)"
+            - pkg: "recetario/internal/colecciones/http"
+              desc: "un módulo no importa http/ de otro; usá la interfaz de colecciones/puertos.go (CLAUDE.md regla 1)"
+            - pkg: "recetario/internal/busqueda/postgres"
+              desc: "un módulo no importa postgres/ de otro; usá la interfaz de busqueda/puertos.go (CLAUDE.md regla 1)"
+            - pkg: "recetario/internal/busqueda/http"
+              desc: "un módulo no importa http/ de otro; usá la interfaz de busqueda/puertos.go (CLAUDE.md regla 1)"
+  exclusions:
+    generated: strict      # *.gen.go llevan "Code generated ... DO NOT EDIT."
+    presets:
+      - std-error-handling
+    rules:
+      - path: _test\.go
+        linters: [gosec, noctx, bodyclose]
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
+  settings:
+    goimports:
+      local-prefixes: [recetario]
