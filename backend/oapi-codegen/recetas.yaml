@@ -1,0 +1,10 @@
+# Genera el strict server del tag "recetas" (ver ARQUITECTURA §10).
+package: http
+output: internal/recetas/http/api.gen.go
+generate:
+  chi-server: true
+  strict-server: true
+  models: true
+output-options:
+  include-tags: [recetas]
+  skip-prune: false

@@ -1,6 +1,7 @@
 import { Link, NavLink, Outlet, useNavigate } from "react-router";
 
 import { useSalir } from "../features/auth/useAuth";
+import { EstadoApi } from "../features/salud/EstadoApi";
 import { useYo } from "../features/auth/useYo";
 import { mostrarNick } from "../shared/reglas/nick";
 
@@ -64,6 +65,9 @@ export function Layout() {
       <main className="mx-auto max-w-4xl px-4 py-8">
         <Outlet />
       </main>
+      <footer className="mx-auto max-w-4xl px-4 pb-6">
+        <EstadoApi />
+      </footer>
     </div>
   );
 }

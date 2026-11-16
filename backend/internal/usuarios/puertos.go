@@ -37,6 +37,8 @@ type Repositorio interface {
 	// CuentaPorNick solo encuentra cuentas no eliminadas.
 	CuentaPorNick(ctx context.Context, nick Nick) (Cuenta, error)
 	UsuarioPorID(ctx context.Context, id uuid.UUID) (Usuario, error)
+	// AutorPorID encuentra también cuentas eliminadas; eliminado indica si lo está.
+	AutorPorID(ctx context.Context, id uuid.UUID) (nick Nick, eliminado bool, err error)
 
 	CrearSesion(ctx context.Context, s Sesion) error
 	// SesionVigente devuelve ErrNoEncontrado si no existe, venció, pasó el tope

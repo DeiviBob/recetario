@@ -8,6 +8,29 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type Receta struct {
+	ID                   pgtype.UUID
+	UsuarioID            pgtype.UUID
+	Visibilidad          string
+	BasadaEnRecetaID     pgtype.UUID
+	BasadaEnUsuarioID    pgtype.UUID
+	Nombre               string
+	PorcionesBase        int32
+	Ingredientes         []byte
+	Pasos                []byte
+	Observaciones        []byte
+	Fotos                []byte
+	Tags                 []string
+	TagsBusqueda         []string
+	NombreBusqueda       string
+	IngredientesBusqueda string
+	DocBusqueda          interface{}
+	CreadaEn             pgtype.Timestamptz
+	ActualizadaEn        pgtype.Timestamptz
+	Version              int32
+	EliminadoEn          pgtype.Timestamptz
+}
+
 type Sesion struct {
 	TokenHash   []byte
 	UsuarioID   pgtype.UUID

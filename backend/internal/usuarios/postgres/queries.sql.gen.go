@@ -13,6 +13,25 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const autorPorID = `-- name: AutorPorID :one
+SELECT nick, (eliminado_en IS NOT NULL)::boolean AS eliminado
+FROM usuarios
+WHERE id = $1
+`
+
+type AutorPorIDRow struct {
+	Nick      string
+	Eliminado bool
+}
+
+// Autor visible de una receta: incluye cuentas eliminadas (se muestran como @anonimo).
+func (q *Queries) AutorPorID(ctx context.Context, id uuid.UUID) (AutorPorIDRow, error) {
+	row := q.db.QueryRow(ctx, autorPorID, id)
+	var i AutorPorIDRow
+	err := row.Scan(&i.Nick, &i.Eliminado)
+	return i, err
+}
+
 const borrarSesion = `-- name: BorrarSesion :exec
 DELETE FROM sesiones WHERE token_hash = $1
 `

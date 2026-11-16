@@ -13,6 +13,12 @@ SELECT id, nick
 FROM usuarios
 WHERE id = $1 AND eliminado_en IS NULL;
 
+-- Autor visible de una receta: incluye cuentas eliminadas (se muestran como @anonimo).
+-- name: AutorPorID :one
+SELECT nick, (eliminado_en IS NOT NULL)::boolean AS eliminado
+FROM usuarios
+WHERE id = $1;
+
 -- name: CrearSesion :exec
 INSERT INTO sesiones (token_hash, usuario_id, creada_en, expira_en, ultimo_uso_en)
 VALUES ($1, $2, $3, $4, $3);

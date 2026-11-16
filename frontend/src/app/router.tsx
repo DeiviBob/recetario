@@ -3,7 +3,10 @@ import { createBrowserRouter, type RouteObject } from "react-router";
 import { PaginaIngreso } from "../features/auth/PaginaIngreso";
 import { PaginaRegistro } from "../features/auth/PaginaRegistro";
 import { RutaProtegida, RutaSoloInvitados } from "../features/auth/Rutas";
-import { PaginaInicio } from "../features/salud/PaginaInicio";
+import { PaginaEditarReceta } from "../features/recetas/PaginaEditarReceta";
+import { PaginaMisRecetas } from "../features/recetas/PaginaMisRecetas";
+import { PaginaNuevaReceta } from "../features/recetas/PaginaNuevaReceta";
+import { PaginaReceta } from "../features/recetas/PaginaReceta";
 import { Layout } from "./Layout";
 import { PaginaNoEncontrada } from "./PaginaNoEncontrada";
 
@@ -20,8 +23,14 @@ export const rutas: RouteObject[] = [
       },
       {
         element: <RutaProtegida />,
-        children: [{ index: true, element: <PaginaInicio /> }],
+        children: [
+          { index: true, element: <PaginaMisRecetas /> },
+          { path: "recetas/nueva", element: <PaginaNuevaReceta /> },
+          { path: "recetas/:id/editar", element: <PaginaEditarReceta /> },
+        ],
       },
+      // Pública: una receta pública se puede ver sin sesión (la API decide).
+      { path: "recetas/:id", element: <PaginaReceta /> },
       { path: "*", element: <PaginaNoEncontrada /> },
     ],
   },

@@ -10,7 +10,8 @@ afterEach(() => {
 });
 
 const USUARIO = { id: "0193b2a4-0000-7000-8000-000000000001", nick: "david_93" };
-const SALUD = { status: 200, cuerpo: { estado: "ok" } };
+// "/" es "Mis recetas" desde la Fase 2.
+const MIS_RECETAS = { status: 200, cuerpo: { recetas: [], siguienteCursor: null } };
 
 async function completar(nick: string, contrasena: string) {
   const u = userEvent.setup();
@@ -70,7 +71,7 @@ describe("registro", () => {
     const llamadas = apiFalsa({
       "GET /auth/yo": SIN_SESION,
       "POST /auth/registro": { status: 201, cuerpo: USUARIO },
-      "GET /salud": SALUD,
+      "GET /mis/recetas": MIS_RECETAS,
     });
     const { router } = renderizarApp("/registro");
     const u = await completar("@David_93", "una contraseña");
@@ -117,7 +118,7 @@ describe("ingreso", () => {
     });
     apiFalsa({
       "GET /auth/yo": SIN_SESION,
-      "GET /salud": SALUD,
+      "GET /mis/recetas": MIS_RECETAS,
       "POST /auth/ingreso": async () => {
         await pendiente;
         return { status: 200, cuerpo: USUARIO };
@@ -141,7 +142,7 @@ describe("rutas", () => {
         conSesion = true;
         return { status: 200, cuerpo: USUARIO };
       },
-      "GET /salud": SALUD,
+      "GET /mis/recetas": MIS_RECETAS,
     });
     const { router } = renderizarApp("/");
     await screen.findByRole("heading", { name: "Ingresar" });
@@ -156,7 +157,7 @@ describe("rutas", () => {
   });
 
   it("con sesión, /ingresar redirige al inicio", async () => {
-    apiFalsa({ "GET /auth/yo": { status: 200, cuerpo: USUARIO }, "GET /salud": SALUD });
+    apiFalsa({ "GET /auth/yo": { status: 200, cuerpo: USUARIO }, "GET /mis/recetas": MIS_RECETAS });
     const { router } = renderizarApp("/ingresar");
     await waitFor(() => {
       expect(router.state.location.pathname).toBe("/");
@@ -190,7 +191,7 @@ describe("menú", () => {
   it("cerrar sesión llama a /auth/salida y vuelve a /ingresar", async () => {
     const llamadas = apiFalsa({
       "GET /auth/yo": { status: 200, cuerpo: USUARIO },
-      "GET /salud": SALUD,
+      "GET /mis/recetas": MIS_RECETAS,
       "POST /auth/salida": { status: 204 },
     });
     const { router } = renderizarApp("/");

@@ -524,3 +524,27 @@ func TestIngresar_BorraSesionesVencidasDelUsuario(t *testing.T) {
 		t.Fatal("la sesión vencida debería haberse borrado al ingresar")
 	}
 }
+
+func TestNickDe(t *testing.T) {
+	e := nuevoEntorno(t)
+	ctx := t.Context()
+	nick := nickUnico(t, "autor")
+	ing, err := e.svc.Registrar(ctx, ipUnica(), nick, contrasena)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := e.svc.NickDe(ctx, ing.Usuario.ID)
+	if err != nil || got != nick {
+		t.Fatalf("NickDe = %q, %v; se esperaba %q", got, err, nick)
+	}
+	// Un autor eliminado se muestra como anonimo (ARQUITECTURA §9).
+	if _, err := e.pool.Exec(ctx, "UPDATE usuarios SET eliminado_en = now() WHERE id = $1", ing.Usuario.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := e.svc.NickDe(ctx, ing.Usuario.ID); err != nil || got != "anonimo" {
+		t.Fatalf("eliminado: NickDe = %q, %v", got, err)
+	}
+	if _, err := e.svc.NickDe(ctx, [16]byte{1}); !errors.Is(err, usuarios.ErrNoEncontrado) {
+		t.Fatalf("inexistente: %v", err)
+	}
+}

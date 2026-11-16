@@ -11,6 +11,7 @@ import (
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
+	openapi_types "github.com/oapi-codegen/runtime/types"
 )
 
 // Defines values for SaludEstado.
@@ -63,6 +64,9 @@ type Salud struct {
 
 // SaludEstado defines model for Salud.Estado.
 type SaludEstado string
+
+// IdReceta defines model for IdReceta.
+type IdReceta = openapi_types.UUID
 
 // NoDisponible Error en formato RFC 9457.
 type NoDisponible = Problema

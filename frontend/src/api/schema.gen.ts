@@ -85,6 +85,124 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/recetas": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Crea una receta del usuario de la sesión
+         * @description La receta nueva es siempre **privada** y del usuario de la sesión (R12, R14):
+         *     `usuarioId` y `visibilidad` no se aceptan en el cuerpo. Los tags se
+         *     normalizan (spec §3) y `orden` se reasigna según la posición en cada lista.
+         *     Los textos con `[[id|texto]]` se guardan tal cual (las referencias llegan en la Fase 3).
+         */
+        post: operations["crearReceta"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/recetas/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["IdReceta"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Lee una receta (opcionalmente escalada a N porciones)
+         * @description Pública si la receta es pública; si es privada solo la ve su dueño. Si
+         *     quien pide no la puede ver (o no existe, o está borrada) → `404`.
+         *     `cantidad` es siempre la guardada; `cantidadEscalada` y `cantidadMostrada`
+         *     corresponden a `porcionesElegidas`.
+         */
+        get: operations["obtenerReceta"];
+        /**
+         * Reemplaza el contenido de una receta propia
+         * @description Reemplaza la receta entera. `version` tiene que ser la última leída: si
+         *     otro dispositivo guardó antes → `409 conflicto_version` con
+         *     `detalle.versionActual`. Los ítems que traen `id` lo conservan; los que no, reciben uno nuevo.
+         */
+        put: operations["actualizarReceta"];
+        post?: never;
+        /** Borra una receta propia */
+        delete: operations["eliminarReceta"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/recetas/{id}/visibilidad": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["IdReceta"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Pasa una receta propia a privada o pública
+         * @description Sube la `version` igual que una edición.
+         */
+        put: operations["cambiarVisibilidad"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/mis/recetas": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Mis recetas (privadas y públicas), de la más reciente a la más vieja
+         * @description Paginación por cursor sobre `actualizadaEn`.
+         */
+        get: operations["listarMisRecetas"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/mis/tags": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Tags que ya usé, para sugerir al cargar
+         * @description Hasta 10 tags de mis recetas que empiezan con `prefijo` (se normaliza como
+         *     un tag e ignora tildes y mayúsculas), los más usados primero.
+         */
+        get: operations["listarMisTags"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/salud": {
         parameters: {
             query?: never;
@@ -131,6 +249,169 @@ export interface components {
             /** @enum {string} */
             estado: "ok";
         };
+        /** @enum {string} */
+        Visibilidad: "privada" | "publica";
+        Autor: {
+            /** @description Sin `@`. Un autor eliminado se ve como `anonimo`. */
+            nick: string;
+        };
+        /** @description Receta original si es una copia (Fase 8); si no, `null`. */
+        BasadaEn: {
+            /** Format: uuid */
+            recetaId: string;
+            /** Format: uuid */
+            usuarioId: string;
+        } | null;
+        Ingrediente: {
+            /** Format: uuid */
+            id: string;
+            /** @description Posición, desde 0. */
+            orden: number;
+            nombre: string;
+            /**
+             * Format: double
+             * @description La guardada (> 0), o `null` ("c/n", "a gusto"). No cambia al escalar.
+             */
+            cantidad: number | null;
+            /** @description Código de la lista (g, kg, ml, l, taza, cucharada, cucharadita, pizca, unidad, diente, hoja, rama, rodaja, lata, paquete, sobre, atado, puñado) u "otra" en texto libre. */
+            unidad: string | null;
+            nota: string | null;
+            /**
+             * Format: double
+             * @description cantidad × porcionesElegidas / porcionesBase, sin redondear.
+             */
+            cantidadEscalada: number | null;
+            /**
+             * @description Texto listo para mostrar para porcionesElegidas (ej. `"1 ½ tazas"`).
+             * @example 250 ml
+             */
+            cantidadMostrada: string | null;
+        };
+        Paso: {
+            /** Format: uuid */
+            id: string;
+            orden: number;
+            texto: string;
+        };
+        Observacion: {
+            /** Format: uuid */
+            id: string;
+            texto: string;
+        };
+        Foto: {
+            /** Format: uuid */
+            id: string;
+            /** @description La primera es la portada. */
+            orden: number;
+            /** Format: uuid */
+            mediaId: string;
+            descripcion: string | null;
+        };
+        Receta: {
+            /** Format: uuid */
+            id: string;
+            /**
+             * Format: uuid
+             * @description Dueño. Lo pone el backend (R14); solo lectura.
+             */
+            usuarioId: string;
+            autor: components["schemas"]["Autor"];
+            visibilidad: components["schemas"]["Visibilidad"];
+            basadaEn: components["schemas"]["BasadaEn"];
+            nombre: string;
+            porcionesBase: number;
+            /** @description Porciones de `cantidadEscalada`/`cantidadMostrada` (= porcionesBase sin `?porciones`). */
+            porcionesElegidas: number;
+            ingredientes: components["schemas"]["Ingrediente"][];
+            pasos: components["schemas"]["Paso"][];
+            observaciones: components["schemas"]["Observacion"][];
+            /** @description Hasta la Fase 4 siempre vacía. */
+            fotos: components["schemas"]["Foto"][];
+            /** @description Normalizados, sin `#` (la app los muestra con `#`). */
+            tags: string[];
+            /** Format: date-time */
+            creadaEn: string;
+            /** Format: date-time */
+            actualizadaEn: string;
+            version: number;
+        };
+        IngredienteEntrada: {
+            /**
+             * Format: uuid
+             * @description El de un ingrediente existente; sin id = nuevo.
+             */
+            id?: string;
+            /** @description 1 a 200 caracteres. */
+            nombre: string;
+            /**
+             * Format: double
+             * @description > 0 y ≤ 1.000.000, o null. El front parsea ½, 1/2, 1,5 (R2).
+             */
+            cantidad?: number | null;
+            /** @description Hasta 30 caracteres. Vacía = sin unidad. */
+            unidad?: string | null;
+            /** @description Hasta 1000 caracteres. */
+            nota?: string | null;
+        };
+        PasoEntrada: {
+            /** Format: uuid */
+            id?: string;
+            /** @description 1 a 5000 caracteres. */
+            texto: string;
+        };
+        ObservacionEntrada: {
+            /** Format: uuid */
+            id?: string;
+            /** @description 1 a 2000 caracteres. */
+            texto: string;
+        };
+        FotoEntrada: {
+            /** Format: uuid */
+            mediaId: string;
+            descripcion?: string | null;
+        };
+        RecetaEntrada: {
+            /** @description 1 a 200 caracteres. */
+            nombre: string;
+            /** @description 1 a 1000. */
+            porcionesBase: number;
+            /** @description Hasta 100. El orden del array es el orden de la receta. */
+            ingredientes: components["schemas"]["IngredienteEntrada"][];
+            /** @description Hasta 100. */
+            pasos: components["schemas"]["PasoEntrada"][];
+            /** @description Hasta 50. */
+            observaciones: components["schemas"]["ObservacionEntrada"][];
+            /** @description Tiene que venir vacía hasta la Fase 4 (si no, `foto_invalida`). */
+            fotos: components["schemas"]["FotoEntrada"][];
+            /** @description Con o sin `#`; se normalizan. Hasta 20, de hasta 30 caracteres. */
+            tags: string[];
+        };
+        RecetaEdicion: components["schemas"]["RecetaEntrada"] & {
+            /** @description La última versión leída. */
+            version: number;
+        };
+        CambioVisibilidad: {
+            visibilidad: components["schemas"]["Visibilidad"];
+            version: number;
+        };
+        ResumenReceta: {
+            /** Format: uuid */
+            id: string;
+            nombre: string;
+            visibilidad: components["schemas"]["Visibilidad"];
+            porcionesBase: number;
+            tags: string[];
+            /** Format: date-time */
+            actualizadaEn: string;
+        };
+        PaginaRecetas: {
+            recetas: components["schemas"]["ResumenReceta"][];
+            /** @description `null` = no hay más páginas. */
+            siguienteCursor: string | null;
+        };
+        ListaTags: {
+            tags: string[];
+        };
         /** @description Error en formato RFC 9457. */
         Problema: {
             /** @example about:blank */
@@ -175,6 +456,36 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problema"];
             };
         };
+        /** @description `sin_permiso`: la receta es visible pero no es tuya (R12). */
+        SinPermiso: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problema"];
+            };
+        };
+        /** @description `no_encontrado`: no existe, está borrada o no la podés ver (no se distingue). */
+        NoEncontrado: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problema"];
+            };
+        };
+        /**
+         * @description `conflicto_version`: otro dispositivo guardó antes (R13). `detalle.versionActual`
+         *     tiene la versión vigente.
+         */
+        ConflictoVersion: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problema"];
+            };
+        };
         /** @description Conflicto con el estado actual (ej. `nick_tomado`). */
         Conflicto: {
             headers: {
@@ -188,6 +499,11 @@ export interface components {
          * @description Errores de validación en `errores[]`. Códigos de auth: `nick_corto`,
          *     `nick_largo`, `nick_invalido`, `nick_reservado` (campo `nick`),
          *     `contrasena_corta`, `contrasena_larga` (campo `contrasena`).
+         *     Códigos de recetas (campo con ruta, ej. `ingredientes[2].cantidad`):
+         *     `nombre_vacio`, `texto_vacio`, `muy_largo`, `demasiados_elementos`,
+         *     `porciones_invalidas`, `cantidad_invalida`, `id_repetido`, `foto_invalida`,
+         *     `tag_muy_largo`, `demasiados_tags` (campo `tags`), `visibilidad_invalida`,
+         *     `limite_invalido`.
          */
         Validacion: {
             headers: {
@@ -217,7 +533,9 @@ export interface components {
             };
         };
     };
-    parameters: never;
+    parameters: {
+        IdReceta: string;
+    };
     requestBodies: never;
     headers: {
         /** @description Cookie `sesion` (al iniciar sesión la crea; al salir la borra con `Max-Age=0`). */
@@ -319,6 +637,199 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Usuario"];
+                };
+            };
+            401: components["responses"]["NoAutorizado"];
+        };
+    };
+    crearReceta: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecetaEntrada"];
+            };
+        };
+        responses: {
+            /** @description Receta creada. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Receta"];
+                };
+            };
+            400: components["responses"]["SolicitudInvalida"];
+            401: components["responses"]["NoAutorizado"];
+            422: components["responses"]["Validacion"];
+        };
+    };
+    obtenerReceta: {
+        parameters: {
+            query?: {
+                /** @description Porciones para escalar (1–1000). Sin este parámetro, las de la receta. */
+                porciones?: number;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["IdReceta"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description La receta. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Receta"];
+                };
+            };
+            400: components["responses"]["SolicitudInvalida"];
+            404: components["responses"]["NoEncontrado"];
+            422: components["responses"]["Validacion"];
+        };
+    };
+    actualizarReceta: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["IdReceta"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecetaEdicion"];
+            };
+        };
+        responses: {
+            /** @description Receta actualizada (con la versión nueva). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Receta"];
+                };
+            };
+            400: components["responses"]["SolicitudInvalida"];
+            401: components["responses"]["NoAutorizado"];
+            403: components["responses"]["SinPermiso"];
+            404: components["responses"]["NoEncontrado"];
+            409: components["responses"]["ConflictoVersion"];
+            422: components["responses"]["Validacion"];
+        };
+    };
+    eliminarReceta: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["IdReceta"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Borrada. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["NoAutorizado"];
+            403: components["responses"]["SinPermiso"];
+            404: components["responses"]["NoEncontrado"];
+        };
+    };
+    cambiarVisibilidad: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["IdReceta"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CambioVisibilidad"];
+            };
+        };
+        responses: {
+            /** @description Receta con la visibilidad nueva. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Receta"];
+                };
+            };
+            400: components["responses"]["SolicitudInvalida"];
+            401: components["responses"]["NoAutorizado"];
+            403: components["responses"]["SinPermiso"];
+            404: components["responses"]["NoEncontrado"];
+            409: components["responses"]["ConflictoVersion"];
+            422: components["responses"]["Validacion"];
+        };
+    };
+    listarMisRecetas: {
+        parameters: {
+            query?: {
+                /** @description `siguienteCursor` de la página anterior. Sin cursor: la primera página. */
+                cursor?: string;
+                /** @description Tamaño de página (1–50, por defecto 20). */
+                limite?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Una página de recetas. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginaRecetas"];
+                };
+            };
+            400: components["responses"]["SolicitudInvalida"];
+            401: components["responses"]["NoAutorizado"];
+            422: components["responses"]["Validacion"];
+        };
+    };
+    listarMisTags: {
+        parameters: {
+            query?: {
+                prefijo?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Tags sugeridos (sin `#`). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListaTags"];
                 };
             };
             401: components["responses"]["NoAutorizado"];

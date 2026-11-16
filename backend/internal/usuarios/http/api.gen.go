@@ -64,6 +64,9 @@ type Usuario struct {
 	Nick string `json:"nick"`
 }
 
+// IdReceta defines model for IdReceta.
+type IdReceta = openapi_types.UUID
+
 // Conflicto Error en formato RFC 9457.
 type Conflicto = Problema
 

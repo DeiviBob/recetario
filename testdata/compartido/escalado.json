@@ -403,6 +403,56 @@
       "esperado": "18 gotas"
     },
     {
+      "nombre": "sin unidad con cantidad → conteo sin texto",
+      "entrada": {
+        "cantidad": 3,
+        "unidad": null,
+        "porcionesBase": 4,
+        "porcionesElegidas": 2
+      },
+      "esperado": "1 ½"
+    },
+    {
+      "nombre": "sin unidad, factor 1",
+      "entrada": {
+        "cantidad": 2,
+        "unidad": null,
+        "porcionesBase": 1,
+        "porcionesElegidas": 1
+      },
+      "esperado": "2"
+    },
+    {
+      "nombre": "unidad conocida con mayúsculas y espacios",
+      "entrada": {
+        "cantidad": 1,
+        "unidad": " Taza ",
+        "porcionesBase": 1,
+        "porcionesElegidas": 2
+      },
+      "esperado": "2 tazas"
+    },
+    {
+      "nombre": "plural según el valor redondeado",
+      "entrada": {
+        "cantidad": 1.05,
+        "unidad": "taza",
+        "porcionesBase": 1,
+        "porcionesElegidas": 1
+      },
+      "esperado": "1 taza"
+    },
+    {
+      "nombre": "otra unidad: redondea a 0 → mínimo 0,1",
+      "entrada": {
+        "cantidad": 0.01,
+        "unidad": "gotas",
+        "porcionesBase": 1,
+        "porcionesElegidas": 2
+      },
+      "esperado": "0,1 gotas"
+    },
+    {
       "nombre": "mínimo 1 porción",
       "entrada": {
         "cantidad": 1,

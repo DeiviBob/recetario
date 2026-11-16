@@ -9,8 +9,9 @@ export default defineConfig({
     port: 5173,
     strictPort: true,
     // La API sirve bajo /api/v1; se reenvía tal cual (sin reescribir la ruta).
+    // Los e2e levantan su propia API en otro puerto (API_PROXY, ver playwright.config.ts).
     proxy: {
-      "/api": "http://localhost:8080",
+      "/api": process.env.API_PROXY ?? "http://localhost:8080",
     },
   },
   test: {

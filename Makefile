@@ -8,6 +8,9 @@ DATABASE_URL ?= postgres://recetario:recetario@localhost:5432/recetario?sslmode=
 HTTP_ADDR    ?= :8080
 ENTORNO      ?= dev
 LOG_NIVEL    ?= info
+# Base aparte para los e2e: se borra y se recrea en cada `make test-e2e`.
+E2E_DB           ?= recetario_e2e
+E2E_DATABASE_URL ?= postgres://recetario:recetario@localhost:5432/$(E2E_DB)?sslmode=disable
 
 # Herramientas Go registradas con `go tool` en backend/tools/go.mod (módulo aparte
 # para no mezclar el grafo de dependencias de sqlc con el del servidor).
@@ -64,8 +67,11 @@ test-back:
 test-front:
 	cd frontend && npm test
 
-test-e2e: db-up migrate ## e2e con Playwright contra la API real (levanta API + Vite)
-	cd frontend && npm run test:e2e
+test-e2e: db-up ## e2e con Playwright contra la API real, en la base $(E2E_DB) (no toca la de desarrollo)
+	docker compose exec -T db psql -U recetario -d postgres -v ON_ERROR_STOP=1 -q \
+		-c 'DROP DATABASE IF EXISTS "$(E2E_DB)" WITH (FORCE)' -c 'CREATE DATABASE "$(E2E_DB)"'
+	$(GO_TOOL) goose -dir migrations postgres "$(E2E_DATABASE_URL)" up
+	cd frontend && E2E_DATABASE_URL="$(E2E_DATABASE_URL)" npm run test:e2e
 
 lint: lint-back lint-front ## golangci-lint + eslint + tsc --noEmit
 

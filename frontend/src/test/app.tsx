@@ -22,8 +22,15 @@ export interface Llamada {
   cuerpo: unknown;
 }
 
-/** Reemplaza fetch. Las claves son "GET /auth/yo", "POST /auth/ingreso", etc. */
-export function apiFalsa(respuestas: Respuestas) {
+/** El pie de la app consulta /salud en todas las pantallas: responde OK salvo que el test diga otra cosa. */
+const POR_DEFECTO: Respuestas = { "GET /salud": { status: 200, cuerpo: { estado: "ok" } } };
+
+/**
+ * Reemplaza fetch. Las claves son "GET /auth/yo", "POST /auth/ingreso", etc.
+ * (sin la query: el handler la puede leer de `req.url`).
+ */
+export function apiFalsa(propias: Respuestas) {
+  const respuestas: Respuestas = { ...POR_DEFECTO, ...propias };
   const llamadas: Llamada[] = [];
   vi.spyOn(globalThis, "fetch").mockImplementation(async (entrada) => {
     const req = entrada instanceof Request ? entrada : new Request(entrada);
@@ -45,6 +52,10 @@ export function apiFalsa(respuestas: Respuestas) {
 
 export function problema(status: number, codigo: string, errores?: { campo: string; codigo: string }[]) {
   return { status, cuerpo: { type: "about:blank", title: codigo, status, codigo, errores } };
+}
+
+export function problemaConDetalle(status: number, codigo: string, detalle: Record<string, unknown>) {
+  return { status, cuerpo: { type: "about:blank", title: codigo, status, codigo, detalle } };
 }
 
 export const SIN_SESION = problema(401, "no_autenticado");

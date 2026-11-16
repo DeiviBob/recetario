@@ -26,6 +26,9 @@ import (
 	saludhttp "recetario/internal/plataforma/salud/http"
 	saludpg "recetario/internal/plataforma/salud/postgres"
 	"recetario/internal/plataforma/sesion"
+	"recetario/internal/recetas"
+	recetashttp "recetario/internal/recetas/http"
+	recetaspg "recetario/internal/recetas/postgres"
 	"recetario/internal/usuarios"
 	usuarioshttp "recetario/internal/usuarios/http"
 	usuariospg "recetario/internal/usuarios/postgres"
@@ -75,6 +78,9 @@ func correr() error {
 		limitador, time.Now,
 	)
 
+	// usuarios.Servicio implementa recetas.Autores (nick visible del autor).
+	recetasSvc := recetas.NuevoServicio(recetaspg.NuevoRepositorio(pool), usuariosSvc, time.Now)
+
 	saludH := saludhttp.NuevoServidor(salud.NuevoServicio(saludpg.New(pool)), logger)
 	usuariosH := usuarioshttp.NuevoServidor(usuariosSvc, cookies, time.Now)
 	router := phttp.NuevoRouter(logger,
@@ -84,6 +90,7 @@ func correr() error {
 		},
 		saludhttp.Montar(saludH, logger),
 		usuarioshttp.Montar(usuariosH, logger),
+		recetashttp.Montar(recetashttp.NuevoServidor(recetasSvc), logger),
 	)
 
 	srv := &http.Server{

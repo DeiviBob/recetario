@@ -36,7 +36,7 @@ linters:
         dominio-puro:
           list-mode: lax
           files:
-            - "**/internal/*/dominio.go"
+            - "**/internal/*/dominio*.go"
           deny:
             - pkg: "net/http"
               desc: "dominio.go no importa http (CLAUDE.md regla 2)"

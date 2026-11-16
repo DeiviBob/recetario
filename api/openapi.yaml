@@ -21,6 +21,11 @@ tags:
     description: Estado del servicio.
   - name: usuarios
     description: Registro, ingreso y sesión.
+  - name: recetas
+    description: |
+      Recetas propias: crear, leer, editar, borrar, visibilidad, listado y tags.
+      Una receta se lee y se guarda entera; las escrituras mandan `version` y
+      responden `409 conflicto_version` si no coincide (R13).
 
 paths:
   /auth/registro:
@@ -120,6 +125,209 @@ paths:
         "401":
           $ref: "#/components/responses/NoAutorizado"
 
+  /recetas:
+    post:
+      tags: [recetas]
+      operationId: crearReceta
+      summary: Crea una receta del usuario de la sesión
+      description: |
+        La receta nueva es siempre **privada** y del usuario de la sesión (R12, R14):
+        `usuarioId` y `visibilidad` no se aceptan en el cuerpo. Los tags se
+        normalizan (spec §3) y `orden` se reasigna según la posición en cada lista.
+        Los textos con `[[id|texto]]` se guardan tal cual (las referencias llegan en la Fase 3).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RecetaEntrada"
+      responses:
+        "201":
+          description: Receta creada.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Receta"
+        "400":
+          $ref: "#/components/responses/SolicitudInvalida"
+        "401":
+          $ref: "#/components/responses/NoAutorizado"
+        "422":
+          $ref: "#/components/responses/Validacion"
+
+  /recetas/{id}:
+    parameters:
+      - $ref: "#/components/parameters/IdReceta"
+    get:
+      tags: [recetas]
+      operationId: obtenerReceta
+      summary: Lee una receta (opcionalmente escalada a N porciones)
+      description: |
+        Pública si la receta es pública; si es privada solo la ve su dueño. Si
+        quien pide no la puede ver (o no existe, o está borrada) → `404`.
+        `cantidad` es siempre la guardada; `cantidadEscalada` y `cantidadMostrada`
+        corresponden a `porcionesElegidas`.
+      security:
+        - {}
+        - cookieSesion: []
+      parameters:
+        - name: porciones
+          in: query
+          required: false
+          description: Porciones para escalar (1–1000). Sin este parámetro, las de la receta.
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: La receta.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Receta"
+        "400":
+          $ref: "#/components/responses/SolicitudInvalida"
+        "404":
+          $ref: "#/components/responses/NoEncontrado"
+        "422":
+          $ref: "#/components/responses/Validacion"
+    put:
+      tags: [recetas]
+      operationId: actualizarReceta
+      summary: Reemplaza el contenido de una receta propia
+      description: |
+        Reemplaza la receta entera. `version` tiene que ser la última leída: si
+        otro dispositivo guardó antes → `409 conflicto_version` con
+        `detalle.versionActual`. Los ítems que traen `id` lo conservan; los que no, reciben uno nuevo.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RecetaEdicion"
+      responses:
+        "200":
+          description: Receta actualizada (con la versión nueva).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Receta"
+        "400":
+          $ref: "#/components/responses/SolicitudInvalida"
+        "401":
+          $ref: "#/components/responses/NoAutorizado"
+        "403":
+          $ref: "#/components/responses/SinPermiso"
+        "404":
+          $ref: "#/components/responses/NoEncontrado"
+        "409":
+          $ref: "#/components/responses/ConflictoVersion"
+        "422":
+          $ref: "#/components/responses/Validacion"
+    delete:
+      tags: [recetas]
+      operationId: eliminarReceta
+      summary: Borra una receta propia
+      responses:
+        "204":
+          description: Borrada.
+        "401":
+          $ref: "#/components/responses/NoAutorizado"
+        "403":
+          $ref: "#/components/responses/SinPermiso"
+        "404":
+          $ref: "#/components/responses/NoEncontrado"
+
+  /recetas/{id}/visibilidad:
+    parameters:
+      - $ref: "#/components/parameters/IdReceta"
+    put:
+      tags: [recetas]
+      operationId: cambiarVisibilidad
+      summary: Pasa una receta propia a privada o pública
+      description: Sube la `version` igual que una edición.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CambioVisibilidad"
+      responses:
+        "200":
+          description: Receta con la visibilidad nueva.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Receta"
+        "400":
+          $ref: "#/components/responses/SolicitudInvalida"
+        "401":
+          $ref: "#/components/responses/NoAutorizado"
+        "403":
+          $ref: "#/components/responses/SinPermiso"
+        "404":
+          $ref: "#/components/responses/NoEncontrado"
+        "409":
+          $ref: "#/components/responses/ConflictoVersion"
+        "422":
+          $ref: "#/components/responses/Validacion"
+
+  /mis/recetas:
+    get:
+      tags: [recetas]
+      operationId: listarMisRecetas
+      summary: Mis recetas (privadas y públicas), de la más reciente a la más vieja
+      description: Paginación por cursor sobre `actualizadaEn`.
+      parameters:
+        - name: cursor
+          in: query
+          required: false
+          description: "`siguienteCursor` de la página anterior. Sin cursor: la primera página."
+          schema:
+            type: string
+        - name: limite
+          in: query
+          required: false
+          description: Tamaño de página (1–50, por defecto 20).
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Una página de recetas.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PaginaRecetas"
+        "400":
+          $ref: "#/components/responses/SolicitudInvalida"
+        "401":
+          $ref: "#/components/responses/NoAutorizado"
+        "422":
+          $ref: "#/components/responses/Validacion"
+
+  /mis/tags:
+    get:
+      tags: [recetas]
+      operationId: listarMisTags
+      summary: Tags que ya usé, para sugerir al cargar
+      description: |
+        Hasta 10 tags de mis recetas que empiezan con `prefijo` (se normaliza como
+        un tag e ignora tildes y mayúsculas), los más usados primero.
+      parameters:
+        - name: prefijo
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Tags sugeridos (sin `#`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListaTags"
+        "401":
+          $ref: "#/components/responses/NoAutorizado"
+
   /salud:
     get:
       tags: [salud]
@@ -148,6 +356,15 @@ components:
       description: |
         Token opaco de sesión (`HttpOnly`, `SameSite=Lax`, `Path=/api`, `Secure`
         fuera de dev). Dura 30 días desde el último uso, con un máximo de un año.
+
+  parameters:
+    IdReceta:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
 
   headers:
     CookieSesion:
@@ -188,6 +405,317 @@ components:
         estado:
           type: string
           enum: [ok]
+
+    Visibilidad:
+      type: string
+      enum: [privada, publica]
+
+    Autor:
+      type: object
+      required: [nick]
+      properties:
+        nick:
+          type: string
+          description: Sin `@`. Un autor eliminado se ve como `anonimo`.
+
+    BasadaEn:
+      type: object
+      nullable: true
+      description: Receta original si es una copia (Fase 8); si no, `null`.
+      required: [recetaId, usuarioId]
+      properties:
+        recetaId:
+          type: string
+          format: uuid
+        usuarioId:
+          type: string
+          format: uuid
+
+    Ingrediente:
+      type: object
+      required: [id, orden, nombre, cantidad, unidad, nota, cantidadEscalada, cantidadMostrada]
+      properties:
+        id:
+          type: string
+          format: uuid
+        orden:
+          type: integer
+          description: Posición, desde 0.
+        nombre:
+          type: string
+        cantidad:
+          type: number
+          format: double
+          nullable: true
+          description: La guardada (> 0), o `null` ("c/n", "a gusto"). No cambia al escalar.
+        unidad:
+          type: string
+          nullable: true
+          description: Código de la lista (g, kg, ml, l, taza, cucharada, cucharadita, pizca, unidad, diente, hoja, rama, rodaja, lata, paquete, sobre, atado, puñado) u "otra" en texto libre.
+        nota:
+          type: string
+          nullable: true
+        cantidadEscalada:
+          type: number
+          format: double
+          nullable: true
+          description: cantidad × porcionesElegidas / porcionesBase, sin redondear.
+        cantidadMostrada:
+          type: string
+          nullable: true
+          description: Texto listo para mostrar para porcionesElegidas (ej. `"1 ½ tazas"`).
+          example: 250 ml
+
+    Paso:
+      type: object
+      required: [id, orden, texto]
+      properties:
+        id:
+          type: string
+          format: uuid
+        orden:
+          type: integer
+        texto:
+          type: string
+
+    Observacion:
+      type: object
+      required: [id, texto]
+      properties:
+        id:
+          type: string
+          format: uuid
+        texto:
+          type: string
+
+    Foto:
+      type: object
+      required: [id, orden, mediaId, descripcion]
+      properties:
+        id:
+          type: string
+          format: uuid
+        orden:
+          type: integer
+          description: La primera es la portada.
+        mediaId:
+          type: string
+          format: uuid
+        descripcion:
+          type: string
+          nullable: true
+
+    Receta:
+      type: object
+      required: [id, usuarioId, autor, visibilidad, basadaEn, nombre, porcionesBase, porcionesElegidas,
+                 ingredientes, pasos, observaciones, fotos, tags, creadaEn, actualizadaEn, version]
+      properties:
+        id:
+          type: string
+          format: uuid
+        usuarioId:
+          type: string
+          format: uuid
+          description: Dueño. Lo pone el backend (R14); solo lectura.
+        autor:
+          $ref: "#/components/schemas/Autor"
+        visibilidad:
+          $ref: "#/components/schemas/Visibilidad"
+        basadaEn:
+          $ref: "#/components/schemas/BasadaEn"
+        nombre:
+          type: string
+        porcionesBase:
+          type: integer
+        porcionesElegidas:
+          type: integer
+          description: Porciones de `cantidadEscalada`/`cantidadMostrada` (= porcionesBase sin `?porciones`).
+        ingredientes:
+          type: array
+          items:
+            $ref: "#/components/schemas/Ingrediente"
+        pasos:
+          type: array
+          items:
+            $ref: "#/components/schemas/Paso"
+        observaciones:
+          type: array
+          items:
+            $ref: "#/components/schemas/Observacion"
+        fotos:
+          type: array
+          description: Hasta la Fase 4 siempre vacía.
+          items:
+            $ref: "#/components/schemas/Foto"
+        tags:
+          type: array
+          description: Normalizados, sin `#` (la app los muestra con `#`).
+          items:
+            type: string
+        creadaEn:
+          type: string
+          format: date-time
+        actualizadaEn:
+          type: string
+          format: date-time
+        version:
+          type: integer
+
+    IngredienteEntrada:
+      type: object
+      required: [nombre]
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: El de un ingrediente existente; sin id = nuevo.
+        nombre:
+          type: string
+          description: 1 a 200 caracteres.
+        cantidad:
+          type: number
+          format: double
+          nullable: true
+          description: "> 0 y ≤ 1.000.000, o null. El front parsea ½, 1/2, 1,5 (R2)."
+        unidad:
+          type: string
+          nullable: true
+          description: Hasta 30 caracteres. Vacía = sin unidad.
+        nota:
+          type: string
+          nullable: true
+          description: Hasta 1000 caracteres.
+
+    PasoEntrada:
+      type: object
+      required: [texto]
+      properties:
+        id:
+          type: string
+          format: uuid
+        texto:
+          type: string
+          description: 1 a 5000 caracteres.
+
+    ObservacionEntrada:
+      type: object
+      required: [texto]
+      properties:
+        id:
+          type: string
+          format: uuid
+        texto:
+          type: string
+          description: 1 a 2000 caracteres.
+
+    FotoEntrada:
+      type: object
+      required: [mediaId]
+      properties:
+        mediaId:
+          type: string
+          format: uuid
+        descripcion:
+          type: string
+          nullable: true
+
+    RecetaEntrada:
+      type: object
+      required: [nombre, porcionesBase, ingredientes, pasos, observaciones, fotos, tags]
+      properties:
+        nombre:
+          type: string
+          description: 1 a 200 caracteres.
+        porcionesBase:
+          type: integer
+          description: 1 a 1000.
+        ingredientes:
+          type: array
+          description: Hasta 100. El orden del array es el orden de la receta.
+          items:
+            $ref: "#/components/schemas/IngredienteEntrada"
+        pasos:
+          type: array
+          description: Hasta 100.
+          items:
+            $ref: "#/components/schemas/PasoEntrada"
+        observaciones:
+          type: array
+          description: Hasta 50.
+          items:
+            $ref: "#/components/schemas/ObservacionEntrada"
+        fotos:
+          type: array
+          description: Tiene que venir vacía hasta la Fase 4 (si no, `foto_invalida`).
+          items:
+            $ref: "#/components/schemas/FotoEntrada"
+        tags:
+          type: array
+          description: Con o sin `#`; se normalizan. Hasta 20, de hasta 30 caracteres.
+          items:
+            type: string
+
+    RecetaEdicion:
+      allOf:
+        - $ref: "#/components/schemas/RecetaEntrada"
+        - type: object
+          required: [version]
+          properties:
+            version:
+              type: integer
+              description: La última versión leída.
+
+    CambioVisibilidad:
+      type: object
+      required: [visibilidad, version]
+      properties:
+        visibilidad:
+          $ref: "#/components/schemas/Visibilidad"
+        version:
+          type: integer
+
+    ResumenReceta:
+      type: object
+      required: [id, nombre, visibilidad, porcionesBase, tags, actualizadaEn]
+      properties:
+        id:
+          type: string
+          format: uuid
+        nombre:
+          type: string
+        visibilidad:
+          $ref: "#/components/schemas/Visibilidad"
+        porcionesBase:
+          type: integer
+        tags:
+          type: array
+          items:
+            type: string
+        actualizadaEn:
+          type: string
+          format: date-time
+
+    PaginaRecetas:
+      type: object
+      required: [recetas, siguienteCursor]
+      properties:
+        recetas:
+          type: array
+          items:
+            $ref: "#/components/schemas/ResumenReceta"
+        siguienteCursor:
+          type: string
+          nullable: true
+          description: "`null` = no hay más páginas."
+
+    ListaTags:
+      type: object
+      required: [tags]
+      properties:
+        tags:
+          type: array
+          items:
+            type: string
 
     Problema:
       description: Error en formato RFC 9457.
@@ -239,6 +767,26 @@ components:
         application/problem+json:
           schema:
             $ref: "#/components/schemas/Problema"
+    SinPermiso:
+      description: "`sin_permiso`: la receta es visible pero no es tuya (R12)."
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problema"
+    NoEncontrado:
+      description: "`no_encontrado`: no existe, está borrada o no la podés ver (no se distingue)."
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problema"
+    ConflictoVersion:
+      description: |
+        `conflicto_version`: otro dispositivo guardó antes (R13). `detalle.versionActual`
+        tiene la versión vigente.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problema"
     Conflicto:
       description: "Conflicto con el estado actual (ej. `nick_tomado`)."
       content:
@@ -250,6 +798,11 @@ components:
         Errores de validación en `errores[]`. Códigos de auth: `nick_corto`,
         `nick_largo`, `nick_invalido`, `nick_reservado` (campo `nick`),
         `contrasena_corta`, `contrasena_larga` (campo `contrasena`).
+        Códigos de recetas (campo con ruta, ej. `ingredientes[2].cantidad`):
+        `nombre_vacio`, `texto_vacio`, `muy_largo`, `demasiados_elementos`,
+        `porciones_invalidas`, `cantidad_invalida`, `id_repetido`, `foto_invalida`,
+        `tag_muy_largo`, `demasiados_tags` (campo `tags`), `visibilidad_invalida`,
+        `limite_invalido`.
       content:
         application/problem+json:
           schema:

@@ -242,6 +242,19 @@ func (s *Servicio) Yo(ctx context.Context, usuarioID uuid.UUID, autenticado bool
 	return u, err
 }
 
+// NickDe devuelve el nick visible de un autor (sin '@'). Un autor eliminado se
+// muestra como "anonimo". Lo usan otros módulos (recetas.Autores).
+func (s *Servicio) NickDe(ctx context.Context, usuarioID uuid.UUID) (string, error) {
+	nick, eliminado, err := s.repo.AutorPorID(ctx, usuarioID)
+	if err != nil {
+		return "", fmt.Errorf("autor %s: %w", usuarioID, err)
+	}
+	if eliminado {
+		return string(NickAnonimo), nil
+	}
+	return string(nick), nil
+}
+
 // ValidarSesion implementa sesion.Validador. Renueva el vencimiento como mucho
 // cada IntervaloRenovarSesion, sin pasar el tope absoluto.
 func (s *Servicio) ValidarSesion(ctx context.Context, tokenHash []byte) (sesion.Resultado, error) {

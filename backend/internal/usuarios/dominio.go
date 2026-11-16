@@ -31,6 +31,9 @@ const (
 	ContrasenaLargoMax = 128
 )
 
+// NickAnonimo es como se muestra cualquier autor eliminado (ARQUITECTURA §9).
+const NickAnonimo Nick = "anonimo"
+
 // NicksReservados no se pueden registrar. "yo" queda aunque sea más corto que
 // el mínimo, por si el mínimo cambia (protege la ruta /usuarios/yo).
 var NicksReservados = map[Nick]bool{

@@ -50,22 +50,36 @@ el ingreso cierra la sesión previa; tope absoluto de sesión de 365 días (ver 
 
 ## Fase 2 — Recetas (núcleo)
 
-- [ ] Migración `recetas` con columnas derivadas e índices (ARQUITECTURA §3).
-- [ ] Dominio: R1, R2, R3, R10, R12, R13, R14; tags, cantidad, unidades y escalado según
+- [x] Migración `recetas` con columnas derivadas e índices (ARQUITECTURA §3).
+- [x] Dominio: R1, R2, R3, R10, R12, R13, R14; tags, cantidad, unidades y escalado según
       ARQUITECTURA §5 y §5.1. Go y TS pasan **todos** los casos de
       `testdata/compartido/{tags,cantidad,escalado}.json`.
-- [ ] `POST/GET/PUT/DELETE /recetas`, `PUT /recetas/{id}/visibilidad`, `GET /mis/recetas` (cursor), `GET /mis/tags`.
-- [ ] `GET /recetas/{id}?porciones=N`.
-- [ ] Front: lista de mis recetas, detalle con selector −/+ instantáneo, editor completo
+- [x] `POST/GET/PUT/DELETE /recetas`, `PUT /recetas/{id}/visibilidad`, `GET /mis/recetas` (cursor), `GET /mis/tags`.
+- [x] `GET /recetas/{id}?porciones=N`.
+- [x] Front: lista de mis recetas, detalle con selector −/+ instantáneo, editor completo
       (ingredientes con selector de unidad + "otra", pasos, observaciones, tags con sugerencias), parseo de `½`/`1,5`,
       manejo de `409 conflicto_version`, cambio de visibilidad.
 
 **Aceptación:**
-- El ejemplo de §6 del spec se crea, se lee y escala a 2 porciones: 250 ml / 100 ml / "a gusto" igual.
-- `"Cocina Paraguaya"` → `cocina-paraguaya`; `#Salsa` y `salsa` no se duplican; 21 tags → 422.
-- Dos ediciones con la misma `version`: la segunda recibe 409.
-- Otro usuario no puede leer (404) ni editar una receta privada ajena.
-- Toda receta nueva es privada.
+- [x] El ejemplo de §6 del spec se crea, se lee y escala a 2 porciones: 250 ml / 100 ml / "a gusto" igual.
+- [x] `"Cocina Paraguaya"` → `cocina-paraguaya`; `#Salsa` y `salsa` no se duplican; 21 tags → 422.
+- [x] Dos ediciones con la misma `version`: la segunda recibe 409.
+- [x] Otro usuario no puede leer (404) ni editar una receta privada ajena.
+- [x] Toda receta nueva es privada.
+
+✅ Verificado el 2026-11-16: cada criterio tiene test en el servicio (Postgres real), en HTTP
+(`recetas/http/handler_test.go`), en Vitest y en Playwright (`e2e/recetas.spec.ts`), más prueba
+manual con `curl`. `make lint test` en verde. Los e2e corren en la base `recetario_e2e`, que
+`make test-e2e` recrea en cada corrida (la de desarrollo no cambia).
+Agregados acordados al editor: en el 409, "Recargar" (perdés tus cambios) o "Guardar igual"
+(reenvía con `versionActual`); aviso de cambios sin guardar (`useBlocker` + `beforeunload`); el
+texto pendiente de tags se agrega al salir del campo y al guardar.
+Ajustes al spec y decisiones: ARQUITECTURA §13.11–13 y §14 (Fase 2). Fuera de alcance: referencias
+(se guardan como texto común, Fase 3) y fotos (`fotos` siempre vacío, Fase 4).
+`EXPLAIN ANALYZE` (`recetas/postgres/repositorio_test.go`, ~42k recetas, un usuario con 2000):
+mis recetas → `Index Scan using recetas_usuario_actualizada` con el cursor como `Index Cond`,
+sin `Sort`, 0,02 ms (primera página y una del medio); mis tags → `Bitmap Index Scan` por
+usuario + `HashAggregate`, 0,7 ms.
 
 ---
 

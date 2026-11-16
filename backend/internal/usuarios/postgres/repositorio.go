@@ -81,6 +81,15 @@ func (r *Repositorio) UsuarioPorID(ctx context.Context, id uuid.UUID) (usuarios.
 	return usuarios.Usuario{ID: f.ID, Nick: usuarios.Nick(f.Nick)}, nil
 }
 
+// AutorPorID implementa usuarios.Repositorio.
+func (r *Repositorio) AutorPorID(ctx context.Context, id uuid.UUID) (usuarios.Nick, bool, error) {
+	f, err := r.q(ctx).AutorPorID(ctx, id)
+	if err != nil {
+		return "", false, noEncontrado(err)
+	}
+	return usuarios.Nick(f.Nick), f.Eliminado, nil
+}
+
 // CrearSesion implementa usuarios.Repositorio.
 func (r *Repositorio) CrearSesion(ctx context.Context, s usuarios.Sesion) error {
 	if err := r.q(ctx).CrearSesion(ctx, CrearSesionParams{

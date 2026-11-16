@@ -1,12 +1,18 @@
 import { defineConfig, devices } from "@playwright/test";
 
-// Los e2e corren contra el backend real: se levantan la API y Vite. La base
-// tiene que estar arriba y migrada (`make test-e2e` hace db-up + migrate).
-// Algunos specs (salud) mockean la API con page.route para probar estados.
+// Los e2e corren contra el backend real, en una base aparte (recetario_e2e) para
+// no ensuciar la de desarrollo: `make test-e2e` la recrea y la migra antes.
+// Se levantan una API y un Vite propios en otros puertos (:8081 y :5174) y
+// nunca se reutilizan servidores ya abiertos: una API de dev en :8080 apunta a
+// la base de desarrollo.
 //
 // La API corre con LIMITES_DESACTIVADOS=1 (solo se acepta en dev) para que el
-// límite de registros por IP no rompa corridas repetidas. Si ya tenés una API
-// en :8080 sin esa variable, se reutiliza y puede responder 429.
+// límite de registros por IP no rompa corridas repetidas.
+// Algunos specs (salud) mockean la API con page.route para probar estados.
+const PUERTO_API = 8081;
+const PUERTO_WEB = 5174;
+const BASE_E2E = "postgres://recetario:recetario@localhost:5432/recetario_e2e?sslmode=disable";
+
 export default defineConfig({
   testDir: "./e2e",
   fullyParallel: true,
@@ -14,7 +20,7 @@ export default defineConfig({
   retries: process.env.CI ? 1 : 0,
   reporter: "list",
   use: {
-    baseURL: "http://localhost:5173",
+    baseURL: `http://localhost:${String(PUERTO_WEB)}`,
     trace: "on-first-retry",
   },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
@@ -22,22 +28,25 @@ export default defineConfig({
     {
       command: "go run ./cmd/server",
       cwd: "../backend",
-      url: "http://localhost:8080/api/v1/salud",
-      reuseExistingServer: !process.env.CI,
+      url: `http://localhost:${String(PUERTO_API)}/api/v1/salud`,
+      reuseExistingServer: false,
       timeout: 120_000,
       env: {
-        DATABASE_URL:
-          process.env.DATABASE_URL ?? "postgres://recetario:recetario@localhost:5432/recetario?sslmode=disable",
+        // A propósito no se lee DATABASE_URL (el Makefile exporta la de desarrollo).
+        DATABASE_URL: process.env.E2E_DATABASE_URL ?? BASE_E2E,
+        HTTP_ADDR: `:${String(PUERTO_API)}`,
+        ORIGENES_PERMITIDOS: `http://localhost:${String(PUERTO_WEB)}`,
         ENTORNO: "dev",
         LIMITES_DESACTIVADOS: "1",
         LOG_NIVEL: "warn",
       },
     },
     {
-      command: "npm run dev",
-      url: "http://localhost:5173",
-      reuseExistingServer: !process.env.CI,
+      command: `npm run dev -- --port ${String(PUERTO_WEB)}`,
+      url: `http://localhost:${String(PUERTO_WEB)}`,
+      reuseExistingServer: false,
       timeout: 60_000,
+      env: { API_PROXY: `http://localhost:${String(PUERTO_API)}` },
     },
   ],
 });

@@ -1,0 +1,38 @@
+import { ErrorDeApi } from "../../api/cliente";
+import { CANTIDAD_MAX } from "../../shared/reglas/cantidad";
+import { PORCIONES_MAX } from "../../shared/reglas/escalado";
+import { TAG_LARGO_MAX, TAGS_MAX } from "../../shared/reglas/tags";
+
+// Mensajes por `codigo` estable del backend (nunca por el texto del error).
+const MENSAJES: Record<string, string> = {
+  nombre_vacio: "Escribí un nombre.",
+  texto_vacio: "Escribí el texto o quitá esta fila.",
+  muy_largo: "Es demasiado largo.",
+  demasiados_elementos: "Hay demasiados elementos en esta lista.",
+  porciones_invalidas: `Las porciones tienen que ser un número entero de 1 a ${String(PORCIONES_MAX)}.`,
+  cantidad_invalida: `Escribí un número mayor que 0 (hasta ${CANTIDAD_MAX.toLocaleString("es-AR")}), como 2, 1,5 o ½. Si es "a gusto", dejalo vacío y ponelo en la nota.`,
+  id_repetido: "Hay un elemento repetido. Recargá la página.",
+  foto_invalida: "Las fotos todavía no están disponibles.",
+  tag_muy_largo: `Cada tag puede tener hasta ${String(TAG_LARGO_MAX)} caracteres.`,
+  demasiados_tags: `Podés poner hasta ${String(TAGS_MAX)} tags.`,
+  visibilidad_invalida: "No pudimos cambiar la visibilidad.",
+  no_encontrado: "Esta receta no existe o no está disponible.",
+  sin_permiso: "Esta receta no es tuya.",
+  conflicto_version: "Otro dispositivo guardó cambios en esta receta.",
+  no_autenticado: "Tu sesión venció. Ingresá de nuevo.",
+  origen_no_permitido: "No pudimos procesar la solicitud. Recargá la página.",
+};
+
+export const GENERICO = "No pudimos conectar con el servidor. Probá de nuevo en un rato.";
+
+export function mensajeDe(codigo: string): string {
+  return MENSAJES[codigo] ?? GENERICO;
+}
+
+export function mensajeDeError(error: unknown): string {
+  return error instanceof ErrorDeApi ? mensajeDe(error.codigo) : GENERICO;
+}
+
+export function esNoEncontrada(error: unknown): boolean {
+  return error instanceof ErrorDeApi && error.status === 404;
+}

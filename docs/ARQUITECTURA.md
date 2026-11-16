@@ -91,7 +91,7 @@ recetas (
   ingredientes_busqueda text NOT NULL,       -- normalizar(nombres de ingredientes unidos por ' ')
   doc_busqueda          tsvector GENERATED ALWAYS AS (
                            setweight(to_tsvector('spanish', nombre_busqueda), 'A') ||
-                           setweight(to_tsvector('spanish', array_to_string(tags_busqueda,' ')), 'B') ||
+                           setweight(to_tsvector('spanish', unir_palabras(tags_busqueda)), 'B') ||
                            setweight(to_tsvector('spanish', ingredientes_busqueda), 'C')
                         ) STORED,
   creada_en, actualizada_en timestamptz NOT NULL,
@@ -130,6 +130,11 @@ media (
   ancho int, alto int, bytes int, creado_en timestamptz
 )
 ```
+
+`unir_palabras(text[])` = `array_to_string(a, ' ')` declarada `IMMUTABLE`:
+`array_to_string` es `STABLE` y Postgres no la acepta en una columna generada.
+Las columnas `*_busqueda` las calcula el repositorio con `normalizar()` en el
+mismo `INSERT`/`UPDATE` (una sola implementación de unaccent, la que usa la búsqueda).
 
 **Por qué JSONB para ingredientes/pasos/observaciones/fotos:** la receta siempre
 se lee y se guarda entera (es un agregado con `version`), así que una sola fila
@@ -232,9 +237,10 @@ Lo que no cumple el patrón queda como texto común, sin error. El parser
 devuelve los segmentos (texto y referencia) para que el front los pinte, y la
 lista de ids sin repetir en orden de aparición.
 
-**Escalado** (§5 del spec): `GET /recetas/{id}?porciones=N` devuelve, por
-ingrediente, `cantidad` (número escalado sin redondear) y `cantidadMostrada`
-(texto listo, ej. `"1 ½ tazas"`). El front usa la misma función
+**Escalado** (§5 del spec): `GET /recetas/{id}?porciones=N` devuelve
+`porcionesElegidas` y, por ingrediente, `cantidad` (la **guardada**, no cambia),
+`cantidadEscalada` (número escalado sin redondear) y `cantidadMostrada` (texto
+listo, ej. `"1 ½ tazas"`). Ver §13.11. El front usa la misma función
 (`shared/reglas/escalado.ts`) para el selector −/+. Reglas exactas en §5.1.
 
 ### 5.1 Cantidades, unidades y cómo se muestran
@@ -447,7 +453,13 @@ Editor:
 - Al escribir `[[` en paso, nota u observación: buscador de recetas (mías + públicas)
   que inserta `[[id|nombre]]`. En modo lectura se muestra solo el texto visible.
 - Tags tipo "chips" con sugerencias de `/mis/tags`.
-- Si `PUT` devuelve `409 conflicto_version`: avisar y ofrecer recargar (sin merge automático).
+- Si `PUT` devuelve `409 conflicto_version`: avisar y ofrecer **recargar** (se pierden
+  los cambios locales) o **guardar igual** (reenvía con `detalle.versionActual` y pisa
+  la otra versión por decisión explícita). Sin merge automático.
+- Cambios sin guardar: aviso al navegar (`useBlocker`) y al cerrar la pestaña (`beforeunload`).
+- El texto a medio escribir en tags se agrega como tag al salir del campo y al guardar;
+  mientras se escribe se ve una vista previa del tag normalizado (mismo tamaño que el chip,
+  para que al confirmarlo no se mueva la pantalla y no se pierda el clic en "Guardar").
 
 ## 13. Ajustes al spec (decididos para el MVP)
 
@@ -461,6 +473,14 @@ Editor:
 8. **Referencias inválidas al guardar** (id inexistente o no visible para el autor) → error, no "no disponible". "No disponible" es solo para lo que deja de ser visible después.
 9. **`unidad`** deja de ser texto libre sin reglas: lista cerrada + "otra" (§5.1).
 10. **Tags** `limón` y `limon` cuentan como repetidos (el spec solo hablaba de mayúsculas).
+11. **Escalado sin pisar cantidades**: en la respuesta `cantidad` es siempre la guardada;
+    lo escalado va en `cantidadEscalada` / `cantidadMostrada`, con `porcionesElegidas` en
+    la raíz (§5 decía que `cantidad` venía escalada: un cliente que guardara esa respuesta
+    pisaría las cantidades sin que R13 lo frene).
+12. **Escritura sobre receta pública ajena → `403 sin_permiso`** (su existencia ya es
+    pública). Privada ajena, borrada o inexistente → `404` como en la lectura.
+13. **Cantidad sin unidad** (`3` huevos, `unidad: null`) se muestra como conteo sin texto
+    (`"1 ½"`), igual que `unidad`. Casos agregados a `testdata/compartido/escalado.json`.
 
 ## 14. Pendientes / a decidir más adelante
 
@@ -478,3 +498,32 @@ Editor:
   - Sesiones vencidas: hoy se borran las del usuario cuando ingresa. Falta un barrido periódico global (tarea en el proceso, como la de media huérfana en §8).
   - `yo` está en la lista de reservados aunque tiene 2 caracteres (< 3, nunca es válido): queda por si cambia el mínimo, porque `/usuarios/yo` es una ruta.
   - La condición del tope de 365 días en `SesionVigente` es redundante con el `CHECK` de la tabla + `expira_en > now()`; queda como defensa.
+- **Fase 2 — decisiones tomadas sobre dudas del doc** (revisar si algo cambia):
+  - Plural en cocina y conteo según el valor **ya redondeado** (1,05 taza → `"1 taza"`).
+  - Unidad conocida: se compara recortada y en minúsculas contra la lista (`"Taza"` = `taza`);
+    "otra" se muestra tal cual se escribió.
+  - En "otra", si el redondeo da 0 se muestra `0,1` (como en las métricas).
+  - Límites que el spec no fija: nombre 1–200, `porcionesBase` y `?porciones` 1–1000,
+    ingredientes ≤ 100 (nombre 1–200, unidad ≤ 30, nota ≤ 1000), pasos ≤ 100 (1–5000),
+    observaciones ≤ 50 (1–2000). Las filas vacías el editor las descarta antes de enviar.
+    Códigos: `nombre_vacio`, `texto_vacio`, `muy_largo`, `demasiados_elementos`,
+    `porciones_invalidas`, `cantidad_invalida`, `id_repetido`, `foto_invalida`,
+    `tag_muy_largo`, `demasiados_tags`, `visibilidad_invalida`, `limite_invalido`.
+  - R2 en el back: la API recibe `cantidad` como número y valida `> 0`, `≤ 1.000.000` y
+    finito; el parseo del texto vive en el front (Go tiene el mismo parser para los casos compartidos).
+  - `fotos` llega vacío hasta la Fase 4: cualquier foto → `422 foto_invalida`.
+  - Los ítems conservan el `id` que mandan (UUID, sin repetir → `id_repetido`); los nuevos
+    reciben UUIDv7. `orden` lo reasigna el servidor por posición.
+  - Cambiar la visibilidad usa `version` y la sube, igual que una edición.
+  - `DELETE /recetas/{id}` no lleva `version` (no hay cuerpo). `409 receta_en_uso` y `?confirmar` llegan en la Fase 3.
+  - `GET /mis/recetas` solo pagina por cursor (`limite` 1–50, por defecto 20); `q` y `tag` son de la Fase 5.
+    La primera página usa un cursor "infinito" (`9999-12-31`, `uuid` máximo) para que la
+    query no tenga `OR` y el índice acote el rango. Editar una receta mientras se pagina puede
+    moverla de página (aceptado).
+  - Forma sin tildes: la deduplicación de tags usa NFD + quitar marcas en Go/TS y
+    `tags_busqueda` usa `unaccent`. Coinciden en los casos de `formaBusqueda`; letras como
+    `ø` o `æ` podrían diferir (aceptado en el MVP).
+  - `autor.nick` sale de `usuarios.Servicio.NickDe` (puerto `recetas.Autores`); un autor eliminado se ve como `anonimo`.
+  - El indicador de salud de la Fase 0 pasó al pie de la página; `/` es "Mis recetas".
+  - e2e: `make test-e2e` recrea la base `recetario_e2e` y levanta una API (:8081) y un Vite (:5174)
+    propios; nunca reutiliza una API abierta (la de dev apunta a la base de desarrollo).
