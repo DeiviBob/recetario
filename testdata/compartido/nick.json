@@ -1,0 +1,87 @@
+{
+  "regla": "validación y normalización del nick",
+  "fuente": "docs/ARQUITECTURA.md §4",
+  "nota": "Comparación con usuarios existentes (nick_tomado) no va acá: es contra la base.",
+  "casos": [
+    {
+      "nombre": "quita @ y pasa a minúsculas",
+      "entrada": "@David_93",
+      "esperado": "david_93"
+    },
+    {
+      "nombre": "david_93",
+      "entrada": "david_93",
+      "esperado": "david_93"
+    },
+    {
+      "nombre": "recorta espacios",
+      "entrada": " @ana ",
+      "esperado": "ana"
+    },
+    {
+      "nombre": "a__b",
+      "entrada": "a__b",
+      "esperado": "a__b"
+    },
+    {
+      "nombre": "123",
+      "entrada": "123",
+      "esperado": "123"
+    },
+    {
+      "nombre": "ab",
+      "entrada": "ab",
+      "error": "nick_corto"
+    },
+    {
+      "nombre": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "entrada": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "error": "nick_largo"
+    },
+    {
+      "nombre": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "entrada": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "esperado": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "nombre": "juan.perez",
+      "entrada": "juan.perez",
+      "error": "nick_invalido"
+    },
+    {
+      "nombre": "josé",
+      "entrada": "josé",
+      "error": "nick_invalido"
+    },
+    {
+      "nombre": "solo se quita un @",
+      "entrada": "@@ana",
+      "error": "nick_invalido"
+    },
+    {
+      "nombre": "anonimo",
+      "entrada": "anonimo",
+      "error": "nick_reservado"
+    },
+    {
+      "nombre": "@Admin",
+      "entrada": "@Admin",
+      "error": "nick_reservado"
+    },
+    {
+      "nombre": "soporte",
+      "entrada": "soporte",
+      "error": "nick_reservado"
+    },
+    {
+      "nombre": "api",
+      "entrada": "api",
+      "error": "nick_reservado"
+    },
+    {
+      "nombre": "'yo' es corto antes que reservado",
+      "entrada": "yo",
+      "error": "nick_corto"
+    }
+  ]
+}

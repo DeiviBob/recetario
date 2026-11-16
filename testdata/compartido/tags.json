@@ -1,0 +1,304 @@
+{
+  "regla": "normalización de la lista de tags de una receta",
+  "fuente": "docs/spec-receta.md §3 + docs/ARQUITECTURA.md §5",
+  "casos": [
+    {
+      "nombre": "minúsculas",
+      "entrada": [
+        "Salsa"
+      ],
+      "esperado": [
+        "salsa"
+      ]
+    },
+    {
+      "nombre": "sin #",
+      "entrada": [
+        "#salsa"
+      ],
+      "esperado": [
+        "salsa"
+      ]
+    },
+    {
+      "nombre": "varios # al inicio",
+      "entrada": [
+        "##Salsa"
+      ],
+      "esperado": [
+        "salsa"
+      ]
+    },
+    {
+      "nombre": "espacios → guion",
+      "entrada": [
+        "  Cocina   Paraguaya  "
+      ],
+      "esperado": [
+        "cocina-paraguaya"
+      ]
+    },
+    {
+      "nombre": "_ → guion",
+      "entrada": [
+        "sin_gluten"
+      ],
+      "esperado": [
+        "sin-gluten"
+      ]
+    },
+    {
+      "nombre": "colapsa y recorta guiones",
+      "entrada": [
+        "--pan--de--"
+      ],
+      "esperado": [
+        "pan-de"
+      ]
+    },
+    {
+      "nombre": "conserva tildes",
+      "entrada": [
+        "#Limón"
+      ],
+      "esperado": [
+        "limón"
+      ]
+    },
+    {
+      "nombre": "ñ y tildes válidas",
+      "entrada": [
+        "ñandutí"
+      ],
+      "esperado": [
+        "ñandutí"
+      ]
+    },
+    {
+      "nombre": "quita caracteres no válidos",
+      "entrada": [
+        "salsa!",
+        "¿tomate?",
+        "🍅pizza"
+      ],
+      "esperado": [
+        "salsa",
+        "tomate",
+        "pizza"
+      ]
+    },
+    {
+      "nombre": "dígitos válidos",
+      "entrada": [
+        "2x1"
+      ],
+      "esperado": [
+        "2x1"
+      ]
+    },
+    {
+      "nombre": "sin repetir",
+      "entrada": [
+        "Salsa",
+        "#salsa",
+        "SALSA"
+      ],
+      "esperado": [
+        "salsa"
+      ]
+    },
+    {
+      "nombre": "repetido sin tildes → queda el primero",
+      "entrada": [
+        "limón",
+        "limon"
+      ],
+      "esperado": [
+        "limón"
+      ]
+    },
+    {
+      "nombre": "mantiene el orden",
+      "entrada": [
+        "pastas",
+        "salsa",
+        "crema"
+      ],
+      "esperado": [
+        "pastas",
+        "salsa",
+        "crema"
+      ]
+    },
+    {
+      "nombre": "vacíos se ignoran",
+      "entrada": [
+        "",
+        "#",
+        "!!"
+      ],
+      "esperado": []
+    },
+    {
+      "nombre": "30 caracteres OK",
+      "entrada": [
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ],
+      "esperado": [
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ]
+    },
+    {
+      "nombre": "31 caracteres",
+      "entrada": [
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ],
+      "error": "tag_muy_largo"
+    },
+    {
+      "nombre": "se cuentan caracteres, no bytes",
+      "entrada": [
+        "ññññññññññññññññññññññññññññññ"
+      ],
+      "esperado": [
+        "ññññññññññññññññññññññññññññññ"
+      ]
+    },
+    {
+      "nombre": "20 tags OK",
+      "entrada": [
+        "t0",
+        "t1",
+        "t2",
+        "t3",
+        "t4",
+        "t5",
+        "t6",
+        "t7",
+        "t8",
+        "t9",
+        "t10",
+        "t11",
+        "t12",
+        "t13",
+        "t14",
+        "t15",
+        "t16",
+        "t17",
+        "t18",
+        "t19"
+      ],
+      "esperado": [
+        "t0",
+        "t1",
+        "t2",
+        "t3",
+        "t4",
+        "t5",
+        "t6",
+        "t7",
+        "t8",
+        "t9",
+        "t10",
+        "t11",
+        "t12",
+        "t13",
+        "t14",
+        "t15",
+        "t16",
+        "t17",
+        "t18",
+        "t19"
+      ]
+    },
+    {
+      "nombre": "21 tags",
+      "entrada": [
+        "t0",
+        "t1",
+        "t2",
+        "t3",
+        "t4",
+        "t5",
+        "t6",
+        "t7",
+        "t8",
+        "t9",
+        "t10",
+        "t11",
+        "t12",
+        "t13",
+        "t14",
+        "t15",
+        "t16",
+        "t17",
+        "t18",
+        "t19",
+        "t20"
+      ],
+      "error": "demasiados_tags"
+    },
+    {
+      "nombre": "21 con un repetido → 20 OK",
+      "entrada": [
+        "t0",
+        "t1",
+        "t2",
+        "t3",
+        "t4",
+        "t5",
+        "t6",
+        "t7",
+        "t8",
+        "t9",
+        "t10",
+        "t11",
+        "t12",
+        "t13",
+        "t14",
+        "t15",
+        "t16",
+        "t17",
+        "t18",
+        "t19",
+        "T0"
+      ],
+      "esperado": [
+        "t0",
+        "t1",
+        "t2",
+        "t3",
+        "t4",
+        "t5",
+        "t6",
+        "t7",
+        "t8",
+        "t9",
+        "t10",
+        "t11",
+        "t12",
+        "t13",
+        "t14",
+        "t15",
+        "t16",
+        "t17",
+        "t18",
+        "t19"
+      ]
+    }
+  ],
+  "formaBusqueda": [
+    {
+      "entrada": "limón",
+      "esperado": "limon"
+    },
+    {
+      "entrada": "cocina-paraguaya",
+      "esperado": "cocina-paraguaya"
+    },
+    {
+      "entrada": "ñandutí",
+      "esperado": "nanduti"
+    }
+  ]
+}

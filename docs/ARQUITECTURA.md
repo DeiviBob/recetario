@@ -1,0 +1,422 @@
+# Arquitectura — Recetario (MVP)
+
+## 1. Visión y capacidad
+
+**Objetivo:** 100.000 usuarios registrados.
+
+Estimación (para dimensionar, no para prometer):
+
+| Dato | Supuesto | Resultado |
+|---|---|---|
+| Usuarios activos por día | 10 % | 10.000 |
+| Recetas por usuario | ~20 | ~2.000.000 recetas |
+| Pico de tráfico | 10× el promedio | ~100–300 req/s |
+
+Una instancia de Go con PostgreSQL bien indexado aguanta eso con margen. Por
+eso: **monolito modular**, sin microservicios, sin Redis ni cola en el MVP.
+La modularidad está pensada para que, si un día hace falta, `busqueda` o
+`media` se separen sin tocar el resto.
+
+```
+Navegador (React SPA)
+      │  /api/v1  (JSON, cookie de sesión)
+      ▼
+Go API ── usuarios ─ recetas ─ colecciones ─ busqueda ─ media
+      │                                            │
+      ▼                                            ▼
+ PostgreSQL 17                              Almacén de archivos
+ (citext, unaccent, pg_trgm)                (disco local en dev; interfaz lista para S3)
+```
+
+## 2. Módulos
+
+| Módulo | Responsabilidad | Expone a otros |
+|---|---|---|
+| `usuarios` | registro, login, sesiones, perfil, búsqueda de usuarios, borrado de cuenta | `Autor(ctx, id)` → nick visible; `Sesiones` |
+| `recetas` | CRUD, validación R1–R14, tags, referencias, escalado, copias | `Visibilidad(ctx, viewer, ids)`; `Resumenes(ctx, viewer, ids)` |
+| `colecciones` | colecciones personales, orden, visibilidad | — |
+| `busqueda` | búsqueda en mis recetas y en públicas, sugerencia de tags | — (lee tablas de recetas vía su propio repositorio de solo lectura) |
+| `media` | subida, redimensionado, entrega con control de visibilidad | `Asociar(ctx, mediaIds, recetaId)` |
+
+Borrado de cuenta (§9) es un caso de uso de `usuarios` que llama a
+`recetas.AnonimizarOEliminarDe(usuarioId, conservarPublicas)` y a
+`colecciones.EliminarDe(usuarioId)` dentro de **una transacción** (el
+`pgx.Tx` viaja en el contexto vía `plataforma/db`).
+
+## 3. Modelo de datos
+
+Extensiones: `citext`, `unaccent`, `pg_trgm`.
+Función `normalizar(text)` = `lower(unaccent(text))`, declarada `IMMUTABLE`
+(wrapper sobre `unaccent('unaccent', …)`) para poder indexarla.
+
+```sql
+usuarios (
+  id            uuid PK,
+  nick          citext UNIQUE NOT NULL,      -- sin '@'; ^[a-z0-9_]{3,30}$
+  password_hash text NULL,                   -- NULL = no puede ingresar (anónimo / eliminado)
+  creado_en     timestamptz NOT NULL,
+  eliminado_en  timestamptz NULL
+)
+-- índice trigram en nick para buscar usuarios: GIN (nick gin_trgm_ops) WHERE eliminado_en IS NULL
+-- fila fija: id = 00000000-0000-7000-8000-000000000000, nick = 'anonimo' (en migración)
+
+sesiones (
+  token_hash   bytea PK,                     -- SHA-256 del token; el token solo vive en la cookie
+  usuario_id   uuid NOT NULL → usuarios,
+  creada_en    timestamptz, expira_en timestamptz, ultimo_uso_en timestamptz
+)
+-- índice (usuario_id) para cerrar todas las sesiones de un usuario
+
+recetas (
+  id                    uuid PK,
+  usuario_id            uuid NOT NULL → usuarios,
+  visibilidad           text NOT NULL CHECK (visibilidad IN ('privada','publica')) DEFAULT 'privada',
+  basada_en_receta_id   uuid NULL,
+  basada_en_usuario_id  uuid NULL,
+  nombre                text NOT NULL,
+  porciones_base        int  NOT NULL CHECK (porciones_base >= 1),
+  ingredientes          jsonb NOT NULL,      -- [{id, orden, nombre, cantidad, unidad, nota}]
+  pasos                 jsonb NOT NULL,      -- [{id, orden, texto}]
+  observaciones         jsonb NOT NULL,      -- [{id, texto}]
+  fotos                 jsonb NOT NULL,      -- [{id, orden, mediaId, descripcion}]  máx 10
+  tags                  text[] NOT NULL,     -- normalizados §3 del spec (con tildes)
+  -- derivados (los calcula el servicio al guardar):
+  tags_busqueda         text[] NOT NULL,     -- normalizar(tag)
+  nombre_busqueda       text NOT NULL,       -- normalizar(nombre)
+  ingredientes_busqueda text NOT NULL,       -- normalizar(nombres de ingredientes unidos por ' ')
+  doc_busqueda          tsvector GENERATED ALWAYS AS (
+                           setweight(to_tsvector('spanish', nombre_busqueda), 'A') ||
+                           setweight(to_tsvector('spanish', array_to_string(tags_busqueda,' ')), 'B') ||
+                           setweight(to_tsvector('spanish', ingredientes_busqueda), 'C')
+                        ) STORED,
+  creada_en, actualizada_en timestamptz NOT NULL,
+  version               int NOT NULL DEFAULT 1,
+  eliminado_en          timestamptz NULL
+)
+-- índices (todos parciales WHERE eliminado_en IS NULL):
+--   (usuario_id, actualizada_en DESC, id DESC)            mis recetas
+--   GIN (doc_busqueda) WHERE visibilidad='publica'        búsqueda pública
+--   GIN (doc_busqueda)                                    búsqueda propia (filtra usuario_id)
+--   GIN (nombre_busqueda gin_trgm_ops)                    coincidencia parcial de nombre
+--   GIN (tags_busqueda)                                   tag exacto (#salsa)
+--   (usuario_id, visibilidad, actualizada_en DESC)        perfil público
+
+receta_referencias (                         -- derivado de [[id|texto]] (spec §2)
+  receta_id      uuid → recetas,
+  referenciada_id uuid,                      -- sin FK: puede apuntar a una borrada (R7/R8)
+  PRIMARY KEY (receta_id, referenciada_id)
+)
+-- índice (referenciada_id) para "Usada en"
+
+colecciones (
+  id uuid PK, usuario_id uuid → usuarios, nombre text NOT NULL, descripcion text NULL,
+  visibilidad text NOT NULL DEFAULT 'privada', creada_en, actualizada_en, version int,
+  eliminado_en timestamptz NULL
+)
+coleccion_recetas (
+  coleccion_id uuid → colecciones, receta_id uuid,  -- sin FK dura: puede quedar "no disponible"
+  orden int NOT NULL, agregada_en timestamptz,
+  PRIMARY KEY (coleccion_id, receta_id)
+)
+
+media (
+  id uuid PK, usuario_id uuid, receta_id uuid NULL,  -- NULL = subida pero todavía no asociada
+  clave_original text, clave_miniatura text, clave_pantalla text,
+  ancho int, alto int, bytes int, creado_en timestamptz
+)
+```
+
+**Por qué JSONB para ingredientes/pasos/observaciones/fotos:** la receta siempre
+se lee y se guarda entera (es un agregado con `version`), así que una sola fila
+evita joins y escrituras de N filas por guardado. Lo que se necesita buscar
+(nombres de ingredientes) se desnormaliza en columnas indexadas.
+
+## 4. Autenticación
+
+- **Registro**: `nick` + `contraseña`. El nick se ingresa con o sin `@`, se guarda
+  sin `@` y en minúsculas, regex `^[a-z0-9_]{3,30}$`. Reservados: `anonimo`,
+  `admin`, `soporte`, `api`, `yo` (lista en código). Se muestra siempre como `@nick`.
+- **Contraseña**: mínimo 8, máximo 128, sin reglas de composición. Hash argon2id
+  (m=64 MiB, t=3, p=2; parámetros dentro del hash para poder subirlos).
+- **Sesión**: token aleatorio de 32 bytes en cookie `sesion`
+  (`HttpOnly`, `SameSite=Lax`, `Secure` fuera de dev, `Path=/api`). En DB solo
+  su SHA-256. Expira a los 30 días, se renueva si se usa (`ultimo_uso_en`
+  se actualiza como mucho cada 10 minutos para no escribir en cada request).
+  Elegimos sesiones opacas y no JWT porque hay que poder revocarlas (logout,
+  borrado de cuenta) y una búsqueda por PK es barata.
+- **CSRF**: `SameSite=Lax` + en métodos que escriben se exige
+  `Content-Type: application/json` (o multipart en `/media`) y se valida el
+  header `Origin` contra la lista permitida.
+- **Rate limit** (en memoria, por IP y por nick): login 10/min, registro 5/hora.
+  Interfaz `Limitador` para pasar a Redis si hay varias instancias.
+- Respuestas de login idénticas para "nick no existe" y "contraseña mal".
+- **No hay recuperación de contraseña en el MVP** (decisión confirmada). El
+  registro avisa: "Guardá bien tu contraseña: si la olvidás, no se puede
+  recuperar la cuenta". Casos de nick en `testdata/compartido/nick.json`.
+
+
+## 5. Recetas
+
+**Pipeline de guardado** (crear y editar, todo en el servicio):
+
+1. Autorización: crear → cualquier usuario; editar → solo dueño (R12).
+2. Normalizar: tags (§3 del spec), cantidades (`"½"`, `"1/2"`, `"1,5"` → número;
+   lo hace el front, el back valida R2), recortar espacios, reasignar `orden` 0..n-1.
+3. Validar R1, R2, R5, R9 (máx 10 fotos), R10 (máx 20 tags, 30 caracteres).
+4. Parsear referencias `[[id|texto]]` en pasos, notas y observaciones.
+   Cada id debe ser una receta visible para el autor (propia o pública) — si no,
+   error `referencia_invalida` con el id. R5: no puede ser la propia receta.
+5. Detectar ciclos (R6) con CTE recursiva sobre `receta_referencias` (profundidad
+   máx. 10). Si hay ciclo → se guarda igual y la respuesta trae
+   `avisos: [{codigo: "ciclo_referencias", recetas: [...]}]`.
+6. Calcular columnas de búsqueda.
+7. `UPDATE … WHERE id=$1 AND version=$2` → si 0 filas: `409 conflicto_version`
+   con la versión actual en el cuerpo (R13). Reescribir `receta_referencias`.
+8. Asociar media nueva; desasociar fotos quitadas (limpieza diferida).
+
+**Lectura**: `GET /recetas/{id}` devuelve la receta + `autor: {nick}` +
+`referenciasResueltas: {id: {nombre, disponible}}` para que el front pinte
+`[[id|texto]]` como enlace o como "receta no disponible" (R8) sin pedir nada más.
+Si el que mira no puede ver la receta → `404` (no `403`, para no filtrar existencia).
+
+**Tags** (§3 del spec, casos en `testdata/compartido/tags.json`): se quitan los
+`#` del inicio; minúsculas; espacios y `_` → `-`; se eliminan los caracteres
+que no sean letras (con tildes y ñ), dígitos o `-`; se colapsan los `-`
+repetidos y se recortan en los extremos. Si queda vacío, se ignora. Se
+deduplican por la forma **sin tildes** (`limón` y `limon` son el mismo tag) y
+se queda el primero. El largo (máx 30) se cuenta en caracteres después de
+normalizar. Se mantiene el orden de carga.
+
+**Referencias** (§2 del spec, casos en `testdata/compartido/referencias.json`):
+patrón `[[<uuid>|<texto>]]`. El texto es obligatorio, se recorta, va de 1 a 100
+caracteres y no puede contener `|`, `[` ni `]`. El uuid se pasa a minúsculas.
+Lo que no cumple el patrón queda como texto común, sin error. El parser
+devuelve los segmentos (texto y referencia) para que el front los pinte, y la
+lista de ids sin repetir en orden de aparición.
+
+**Escalado** (§5 del spec): `GET /recetas/{id}?porciones=N` devuelve, por
+ingrediente, `cantidad` (número escalado sin redondear) y `cantidadMostrada`
+(texto listo, ej. `"1 ½ tazas"`). El front usa la misma función
+(`shared/reglas/escalado.ts`) para el selector −/+. Reglas exactas en §5.1.
+
+### 5.1 Cantidades, unidades y cómo se muestran
+
+**Carga de la cantidad** (`testdata/compartido/cantidad.json`):
+- Acepta enteros, decimales con coma o punto, fracciones `1/2` y `½ ⅓ ⅔ ¼ ¾ ⅛`,
+  y mixtos `1 1/2`, `1½`, `1 ½`.
+- Punto de miles: un punto seguido de exactamente 3 dígitos, con parte entera
+  distinta de 0, es separador de miles (`1.000` → 1000, `2.500,5` → 2500,5).
+  En cualquier otro caso el punto es decimal (`1.5`, `0.250`).
+- Vacío → sin cantidad (`null`). Mayor que 0 y como máximo 1.000.000. Cualquier
+  otro texto → `cantidad_invalida` (R2). Se guarda como número con precisión completa.
+
+**Unidades**: se elige de una lista cerrada o se escribe "otra" (texto libre).
+`unidad` es un string. Si coincide con un código de la lista es una unidad
+conocida; si no, es "otra" y se muestra tal cual.
+
+| Tipo | Códigos | Cómo se muestra |
+|---|---|---|
+| Métrica | `g` `kg` `ml` `l` | Decimales con coma; nunca en plural |
+| Cocina | `taza` `cucharada` `cucharadita` `pizca` | Fracciones; plural si el valor es > 1 |
+| Conteo | `unidad` `diente` `hoja` `rama` `rodaja` `lata` `paquete` `sobre` `atado` `puñado` | Fracciones; plural si es > 1; `unidad` no se muestra (`"3"` y no `"3 unidades"`) |
+| Otra | texto libre | Decimales; se muestra como se escribió, sin plural |
+
+Plurales: tazas, cucharadas, cucharaditas, pizcas, dientes, hojas, ramas,
+rodajas, latas, paquetes, sobres, atados, puñados.
+
+**Algoritmo de `cantidadMostrada`** (`testdata/compartido/escalado.json`):
+
+1. `null` → sin texto. `porcionesElegidas < 1` → `porciones_invalidas`.
+2. `v = cantidad × porcionesElegidas / porcionesBase`.
+3. **Si el factor es 1** (receta sin escalar), se muestra lo que cargó el
+   usuario: las métricas y "otra" con hasta 2 decimales, sin convertir ni
+   redondear a 5. Las de cocina y conteo se muestran como fracción (paso 5).
+4. **Métricas (factor ≠ 1):**
+   - Conversión: si `g ≥ 1000` → kg; si `kg < 1` → g; igual con ml ↔ l.
+   - Redondeo en g/ml: `< 10` → 1 decimal; `10 a < 100` → entero;
+     `≥ 100` → múltiplo de 5. Si al redondear llega a 1000, se convierte (998 g → `1 kg`).
+   - Redondeo en kg/l: `< 10` → hasta 2 decimales; `≥ 10` → hasta 1 decimal.
+   - Si el redondeo da 0 → se muestra el mínimo de esa precisión (`0,1 g`).
+5. **Cocina y conteo (con o sin escalar):** parte entera + la fracción más
+   cercana de `{0, ⅛, ¼, ⅓, ½, ⅔, ¾, 1}`. Si la más cercana es 1, suma uno a
+   la parte entera. Mínimo `⅛`. Formato: `⅔`, `1 ½`, `10 ½`.
+6. **Otra (factor ≠ 1):** `< 10` → 1 decimal; si no, entero.
+7. Siempre: coma decimal, sin ceros sobrantes (`2,0` → `2`), sin separador
+   de miles, redondeo "mitad hacia arriba".
+
+**Borrado** (R7): `DELETE /recetas/{id}`. Si otras recetas la usan y no viene
+`?confirmar=true` → `409 receta_en_uso` con la lista de recetas que la usan
+(solo las que el usuario puede ver; las demás se cuentan). Con confirmación →
+soft delete.
+
+**Visibilidad**: `PUT /recetas/{id}/visibilidad`. Pasar de pública a privada
+hace que en colecciones y referencias de otros aparezca "no disponible".
+
+**Copia** (`basadaEn`): `POST /recetas/{id}/copias` crea una receta privada del
+usuario actual con el contenido de la original (si es visible) y
+`basadaEn = {recetaId, usuarioId}`. Las fotos se copian por referencia a media
+(nuevo registro de media apuntando a las mismas claves).
+
+## 6. Búsqueda
+
+**Alcances:**
+- `GET /mis/recetas?q=` → mis recetas (privadas y públicas).
+- `GET /buscar/recetas?q=` → todas las públicas (de cualquier usuario, incluidas las mías).
+- `GET /buscar/usuarios?q=` → por nick (trigram), excluye eliminados y `anonimo`.
+
+**Normalización de la consulta**: `normalizar(q)`. Si `q` empieza con `#`, es
+búsqueda de **tag exacto**: `tags_busqueda @> ARRAY[normalizar(sin #)]`.
+
+**Prioridad nombre > tags > ingredientes** con un nivel explícito, no solo con pesos:
+
+```sql
+-- $1 = tsquery (websearch_to_tsquery('spanish', q_norm) con prefijo en la última palabra)
+-- $2 = q_norm
+SELECT id, ...,
+  CASE
+    WHEN nombre_busqueda LIKE '%' || $2 || '%'
+      OR to_tsvector('spanish', nombre_busqueda) @@ $1            THEN 3
+    WHEN to_tsvector('spanish', array_to_string(tags_busqueda,' ')) @@ $1 THEN 2
+    ELSE 1
+  END AS nivel,
+  ts_rank(doc_busqueda, $1, 1) AS puntaje   -- pesos A/B/C desempatan dentro del nivel
+FROM recetas
+WHERE eliminado_en IS NULL AND visibilidad = 'publica'
+  AND (doc_busqueda @@ $1 OR nombre_busqueda % $2)        -- % = similitud trigram (errores de tipeo)
+ORDER BY nivel DESC, puntaje DESC, actualizada_en DESC, id DESC
+LIMIT 20 OFFSET $3;
+```
+
+- Paginación `limit/offset` con tope de 10 páginas (200 resultados): con ranking,
+  un cursor estable no vale la complejidad en el MVP.
+- **Criterio de rendimiento**: con `make seed` (100k usuarios / 2M recetas) la
+  búsqueda pública debe responder p95 < 150 ms en local. Si no, primera opción:
+  columnas `tsvector` separadas por campo; segunda: mover `busqueda` a un motor
+  dedicado (Meilisearch/Typesense) detrás de la misma interfaz.
+- **Sugerencia de tags**: `GET /mis/tags?prefijo=sa` → tags que el usuario ya usó
+  (`unnest(tags)` sobre sus recetas, agrupado, máx 10).
+
+## 7. Colecciones
+
+- Personales: cada colección es de un usuario, con `visibilidad` propia
+  (nueva = privada).
+- Se pueden agregar recetas propias o **públicas** de otros. No se puede agregar
+  una privada ajena.
+- Si después una receta deja de ser visible (privada o borrada), en la colección
+  aparece como "receta no disponible" con opción de quitarla.
+- Orden explícito (`orden`), reordenable con `PUT /colecciones/{id}/orden`.
+- En el perfil público `/@nick` se ven sus recetas públicas y sus colecciones
+  públicas. Dentro de una colección pública, quien mira ve solo las recetas que
+  puede ver; el resto, "no disponible".
+
+## 8. Media (fotos)
+
+- `POST /media` (multipart, 1 archivo, máx 10 MB, JPEG/PNG/WebP/HEIC si se puede
+  decodificar). Se valida por contenido, no por extensión. Se generan
+  **miniatura** (lado mayor 320 px) y **pantalla** (lado mayor 1280 px) en JPEG
+  calidad 82, sin metadatos EXIF (privacidad: borra GPS). Devuelve `mediaId`.
+- La receta referencia `mediaId` en `fotos[]` (R9, nunca rutas).
+- `GET /media/{id}/{miniatura|pantalla}` → el backend verifica que quien pide
+  pueda ver la receta asociada y sirve el archivo con `Cache-Control: private`.
+  (Con S3 más adelante: URL firmada de corta duración.)
+- Interfaz `Almacen` con implementación de disco (`./data/media`) en dev.
+- Media sin receta asociada por más de 24 h se borra (tarea periódica en el
+  mismo proceso, cada hora).
+
+## 9. Borrado de cuenta (soft delete)
+
+Flujo en la UI: Cuenta → "Eliminar mi cuenta" → pregunta
+**"¿Querés que tus recetas públicas sigan disponibles? Aparecerán como @anonimo"**
+(Sí / No) → pide contraseña → confirmar.
+
+`DELETE /usuarios/yo` con `{ contrasena, conservarPublicas }`. En **una transacción**:
+
+1. Verificar contraseña.
+2. Si `conservarPublicas`: recetas públicas vigentes del usuario → `usuario_id = ANONIMO`;
+   su media → `usuario_id = ANONIMO`; en todas las recetas,
+   `basada_en_usuario_id = usuario → ANONIMO` (R15).
+3. Soft delete del resto de sus recetas (privadas, o todas si no conserva).
+4. Soft delete de todas sus colecciones.
+5. Usuario: `eliminado_en = now()`, `password_hash = NULL`.
+6. Borrar todas sus sesiones. Limpiar cookie.
+
+Reglas de visualización: cualquier autor eliminado se muestra como `@anonimo`.
+El nick de un usuario eliminado **nunca se libera** (evita suplantaciones).
+Decisión confirmada.
+
+## 10. API (resumen; el detalle vive en `api/openapi.yaml`)
+
+Prefijo `/api/v1`. Autenticación por cookie salvo donde se indica "público".
+
+| Método y ruta | Qué hace |
+|---|---|
+| `POST /auth/registro` · `POST /auth/ingreso` · `POST /auth/salida` · `GET /auth/yo` | Sesión |
+| `GET /usuarios/{nick}` (público) | Perfil: nick, cantidad de recetas públicas |
+| `GET /usuarios/{nick}/recetas` · `/colecciones` (público) | Lo público de esa persona |
+| `DELETE /usuarios/yo` | Borrado de cuenta (§9) |
+| `GET /mis/recetas?q=&tag=&cursor=` | Mis recetas |
+| `GET /mis/tags?prefijo=` | Sugerencias de tags |
+| `POST /recetas` · `GET/PUT/DELETE /recetas/{id}` | CRUD (`GET` acepta `?porciones=N`; `GET` público si la receta es pública) |
+| `PUT /recetas/{id}/visibilidad` | Privada / pública |
+| `GET /recetas/{id}/usada-en` | Recetas visibles que la referencian |
+| `POST /recetas/{id}/copias` | Copia propia (basadaEn) |
+| `GET /buscar/recetas?q=&pagina=` (público) · `GET /buscar/usuarios?q=` (público) | Búsqueda |
+| `GET /mis/colecciones` · `POST /colecciones` · `GET/PUT/DELETE /colecciones/{id}` | Colecciones |
+| `POST /colecciones/{id}/recetas` · `DELETE /colecciones/{id}/recetas/{recetaId}` · `PUT /colecciones/{id}/orden` | Contenido |
+| `POST /media` · `GET /media/{id}/{tamano}` | Fotos |
+| `GET /salud` | Healthcheck |
+
+Las escrituras de recetas y colecciones mandan `version`; respuesta `409` si no coincide.
+
+## 11. Errores
+
+`application/problem+json`:
+```json
+{ "type": "about:blank", "title": "La receta está en uso", "status": 409,
+  "codigo": "receta_en_uso", "detalle": { "usadaEn": [{"id":"…","nombre":"…"}], "ocultas": 2 } }
+```
+Validación: `422` con `errores: [{campo: "ingredientes[2].cantidad", codigo: "cantidad_invalida"}]`.
+
+## 12. Frontend
+
+Rutas:
+
+| Ruta | Pantalla |
+|---|---|
+| `/ingresar`, `/registro` | Auth |
+| `/` | Mis recetas + buscador propio + filtro por tag |
+| `/explorar` | Búsqueda pública (pestañas Recetas / Usuarios) |
+| `/recetas/nueva`, `/recetas/:id`, `/recetas/:id/editar` | Editor y detalle (selector −/+ de porciones, "Esta receta usa", "Usada en") |
+| `/tags/:tag` | Recetas con ese tag (mías + públicas) |
+| `/colecciones`, `/colecciones/:id` | Mis colecciones / detalle |
+| `/@:nick` | Perfil público |
+| `/cuenta` | Cerrar sesión, eliminar cuenta |
+
+Editor:
+- Ingredientes y pasos con agregar / quitar / subir / bajar (sin drag & drop en el MVP).
+- Campo cantidad acepta `½`, `1/2`, `1 1/2`, `1,5`, `1.5` → número (`shared/reglas/cantidad.ts`).
+- Al escribir `[[` en paso, nota u observación: buscador de recetas (mías + públicas)
+  que inserta `[[id|nombre]]`. En modo lectura se muestra solo el texto visible.
+- Tags tipo "chips" con sugerencias de `/mis/tags`.
+- Si `PUT` devuelve `409 conflicto_version`: avisar y ofrecer recargar (sin merge automático).
+
+## 13. Ajustes al spec (decididos para el MVP)
+
+1. **Claves JSON sin tildes**: `version` y `descripcion` (no `versión`, `descripción`).
+2. **camelCase en todo**: `usuarioId` (no `usuario_id`) en la API.
+3. **`orden` empieza en 0** en todas las listas (el ejemplo mezclaba 0 y 1). El servidor lo reasigna.
+4. **`basadaEn`** es objeto `{recetaId, usuarioId}` o `null`.
+5. **`archivo` de foto** se llama `mediaId`.
+6. **La respuesta agrega** `autor: {nick}`, `referenciasResueltas` y `avisos` (no se guardan).
+7. **Recetas privadas al borrar cuenta** con `conservarPublicas=true`: se eliminan (R15 solo habla de públicas).
+8. **Referencias inválidas al guardar** (id inexistente o no visible para el autor) → error, no "no disponible". "No disponible" es solo para lo que deja de ser visible después.
+9. **`unidad`** deja de ser texto libre sin reglas: lista cerrada + "otra" (§5.1).
+10. **Tags** `limón` y `limon` cuentan como repetidos (el spec solo hablaba de mayúsculas).
+
+## 14. Pendientes / a decidir más adelante
+
+- Cambio de nick y de contraseña (fuera del MVP).
+- Recuperación de contraseña (en el MVP no hay). Opciones para después: códigos de recuperación o email opcional.
+- Moderación / denuncias de recetas públicas.
+- Redis (sesiones, rate limit) y S3 cuando haya más de una instancia.
+- App móvil: la API ya es independiente del front; el escalado está documentado para replicarlo.

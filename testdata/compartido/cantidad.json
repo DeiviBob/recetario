@@ -1,0 +1,142 @@
+{
+  "regla": "parseo del campo cantidad",
+  "fuente": "docs/ARQUITECTURA.md §5.1",
+  "tolerancia": 1e-09,
+  "casos": [
+    {
+      "nombre": "'2'",
+      "entrada": "2",
+      "esperado": 2
+    },
+    {
+      "nombre": "recorta espacios",
+      "entrada": " 3 ",
+      "esperado": 3
+    },
+    {
+      "nombre": "'0,5'",
+      "entrada": "0,5",
+      "esperado": 0.5
+    },
+    {
+      "nombre": "'1,5'",
+      "entrada": "1,5",
+      "esperado": 1.5
+    },
+    {
+      "nombre": "punto decimal",
+      "entrada": "1.5",
+      "esperado": 1.5
+    },
+    {
+      "nombre": "'1.25'",
+      "entrada": "1.25",
+      "esperado": 1.25
+    },
+    {
+      "nombre": "parte entera 0 → punto decimal",
+      "entrada": "0.250",
+      "esperado": 0.25
+    },
+    {
+      "nombre": "punto + 3 dígitos → miles",
+      "entrada": "1.000",
+      "esperado": 1000
+    },
+    {
+      "nombre": "'2.500,5'",
+      "entrada": "2.500,5",
+      "esperado": 2500.5
+    },
+    {
+      "nombre": "'½'",
+      "entrada": "½",
+      "esperado": 0.5
+    },
+    {
+      "nombre": "'1/2'",
+      "entrada": "1/2",
+      "esperado": 0.5
+    },
+    {
+      "nombre": "'3/2'",
+      "entrada": "3/2",
+      "esperado": 1.5
+    },
+    {
+      "nombre": "'1 1/2'",
+      "entrada": "1 1/2",
+      "esperado": 1.5
+    },
+    {
+      "nombre": "'1½'",
+      "entrada": "1½",
+      "esperado": 1.5
+    },
+    {
+      "nombre": "'1 ½'",
+      "entrada": "1 ½",
+      "esperado": 1.5
+    },
+    {
+      "nombre": "'2 ¾'",
+      "entrada": "2 ¾",
+      "esperado": 2.75
+    },
+    {
+      "nombre": "'⅓'",
+      "entrada": "⅓",
+      "esperado": 0.3333333333333333
+    },
+    {
+      "nombre": "'⅛'",
+      "entrada": "⅛",
+      "esperado": 0.125
+    },
+    {
+      "nombre": "vacío → sin cantidad",
+      "entrada": "",
+      "esperado": null
+    },
+    {
+      "nombre": "solo espacios → sin cantidad",
+      "entrada": "   ",
+      "esperado": null
+    },
+    {
+      "nombre": "'0'",
+      "entrada": "0",
+      "error": "cantidad_invalida"
+    },
+    {
+      "nombre": "'-1'",
+      "entrada": "-1",
+      "error": "cantidad_invalida"
+    },
+    {
+      "nombre": "'1/0'",
+      "entrada": "1/0",
+      "error": "cantidad_invalida"
+    },
+    {
+      "nombre": "texto → inválida (R2); 'a gusto' va en la nota",
+      "entrada": "a gusto",
+      "error": "cantidad_invalida"
+    },
+    {
+      "nombre": "'abc'",
+      "entrada": "abc",
+      "error": "cantidad_invalida"
+    },
+    {
+      "nombre": "'1,2,3'",
+      "entrada": "1,2,3",
+      "error": "cantidad_invalida"
+    },
+    {
+      "nombre": "máximo 1.000.000",
+      "entrada": "1000001",
+      "error": "cantidad_invalida"
+    }
+  ]
+}

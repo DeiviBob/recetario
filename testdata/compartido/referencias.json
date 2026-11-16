@@ -1,0 +1,219 @@
+{
+  "regla": "parseo de [[id|texto]]",
+  "fuente": "docs/spec-receta.md §2 + docs/ARQUITECTURA.md §5",
+  "casos": [
+    {
+      "nombre": "ejemplo del spec",
+      "entrada": "Preparar una [[019a2b3c-4d5e-7f60-8a1b-2c3d4e5f6a7b|bechamel]] y agregarle la crema.",
+      "esperado": {
+        "segmentos": [
+          {
+            "texto": "Preparar una "
+          },
+          {
+            "ref": "019a2b3c-4d5e-7f60-8a1b-2c3d4e5f6a7b",
+            "texto": "bechamel"
+          },
+          {
+            "texto": " y agregarle la crema."
+          }
+        ],
+        "ids": [
+          "019a2b3c-4d5e-7f60-8a1b-2c3d4e5f6a7b"
+        ]
+      }
+    },
+    {
+      "nombre": "sin referencias",
+      "entrada": "Mezclar todo.",
+      "esperado": {
+        "segmentos": [
+          {
+            "texto": "Mezclar todo."
+          }
+        ],
+        "ids": []
+      }
+    },
+    {
+      "nombre": "dos referencias",
+      "entrada": "[[019a2b3c-4d5e-7f60-8a1b-2c3d4e5f6a7b|bechamel]] o [[019a2b3c-9999-7f60-8a1b-2c3d4e5f6a7c|caldo]]",
+      "esperado": {
+        "segmentos": [
+          {
+            "ref": "019a2b3c-4d5e-7f60-8a1b-2c3d4e5f6a7b",
+            "texto": "bechamel"
+          },
+          {
+            "texto": " o "
+          },
+          {
+            "ref": "019a2b3c-9999-7f60-8a1b-2c3d4e5f6a7c",
+            "texto": "caldo"
+          }
+        ],
+        "ids": [
+          "019a2b3c-4d5e-7f60-8a1b-2c3d4e5f6a7b",
+          "019a2b3c-9999-7f60-8a1b-2c3d4e5f6a7c"
+        ]
+      }
+    },
+    {
+      "nombre": "mismo id dos veces → un solo id",
+      "entrada": "[[019a2b3c-4d5e-7f60-8a1b-2c3d4e5f6a7b|bechamel]] y más [[019a2b3c-4d5e-7f60-8a1b-2c3d4e5f6a7b|salsa blanca]]",
+      "esperado": {
+        "segmentos": [
+          {
+            "ref": "019a2b3c-4d5e-7f60-8a1b-2c3d4e5f6a7b",
+            "texto": "bechamel"
+          },
+          {
+            "texto": " y más "
+          },
+          {
+            "ref": "019a2b3c-4d5e-7f60-8a1b-2c3d4e5f6a7b",
+            "texto": "salsa blanca"
+          }
+        ],
+        "ids": [
+          "019a2b3c-4d5e-7f60-8a1b-2c3d4e5f6a7b"
+        ]
+      }
+    },
+    {
+      "nombre": "recorta el texto visible",
+      "entrada": "Ver [[019a2b3c-4d5e-7f60-8a1b-2c3d4e5f6a7b| bechamel ]]",
+      "esperado": {
+        "segmentos": [
+          {
+            "texto": "Ver "
+          },
+          {
+            "ref": "019a2b3c-4d5e-7f60-8a1b-2c3d4e5f6a7b",
+            "texto": "bechamel"
+          }
+        ],
+        "ids": [
+          "019a2b3c-4d5e-7f60-8a1b-2c3d4e5f6a7b"
+        ]
+      }
+    },
+    {
+      "nombre": "uuid en mayúsculas → minúsculas",
+      "entrada": "Ver [[019A2B3C-4D5E-7F60-8A1B-2C3D4E5F6A7B|bechamel]]",
+      "esperado": {
+        "segmentos": [
+          {
+            "texto": "Ver "
+          },
+          {
+            "ref": "019a2b3c-4d5e-7f60-8a1b-2c3d4e5f6a7b",
+            "texto": "bechamel"
+          }
+        ],
+        "ids": [
+          "019a2b3c-4d5e-7f60-8a1b-2c3d4e5f6a7b"
+        ]
+      }
+    },
+    {
+      "nombre": "id que no es uuid → texto común",
+      "entrada": "Ver [[a1b2c3|bechamel]]",
+      "esperado": {
+        "segmentos": [
+          {
+            "texto": "Ver [[a1b2c3|bechamel]]"
+          }
+        ],
+        "ids": []
+      }
+    },
+    {
+      "nombre": "sin texto visible → texto común",
+      "entrada": "Ver [[019a2b3c-4d5e-7f60-8a1b-2c3d4e5f6a7b]]",
+      "esperado": {
+        "segmentos": [
+          {
+            "texto": "Ver [[019a2b3c-4d5e-7f60-8a1b-2c3d4e5f6a7b]]"
+          }
+        ],
+        "ids": []
+      }
+    },
+    {
+      "nombre": "texto vacío → texto común",
+      "entrada": "Ver [[019a2b3c-4d5e-7f60-8a1b-2c3d4e5f6a7b|]]",
+      "esperado": {
+        "segmentos": [
+          {
+            "texto": "Ver [[019a2b3c-4d5e-7f60-8a1b-2c3d4e5f6a7b|]]"
+          }
+        ],
+        "ids": []
+      }
+    },
+    {
+      "nombre": "texto con | → texto común",
+      "entrada": "Ver [[019a2b3c-4d5e-7f60-8a1b-2c3d4e5f6a7b|a|b]]",
+      "esperado": {
+        "segmentos": [
+          {
+            "texto": "Ver [[019a2b3c-4d5e-7f60-8a1b-2c3d4e5f6a7b|a|b]]"
+          }
+        ],
+        "ids": []
+      }
+    },
+    {
+      "nombre": "corchetes de más alrededor",
+      "entrada": "[[[019a2b3c-4d5e-7f60-8a1b-2c3d4e5f6a7b|x]]]",
+      "esperado": {
+        "segmentos": [
+          {
+            "texto": "["
+          },
+          {
+            "ref": "019a2b3c-4d5e-7f60-8a1b-2c3d4e5f6a7b",
+            "texto": "x"
+          },
+          {
+            "texto": "]"
+          }
+        ],
+        "ids": [
+          "019a2b3c-4d5e-7f60-8a1b-2c3d4e5f6a7b"
+        ]
+      }
+    },
+    {
+      "nombre": "texto > 100 caracteres → texto común",
+      "entrada": "Ver [[019a2b3c-4d5e-7f60-8a1b-2c3d4e5f6a7b|xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx]]",
+      "esperado": {
+        "segmentos": [
+          {
+            "texto": "Ver [[019a2b3c-4d5e-7f60-8a1b-2c3d4e5f6a7b|xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx]]"
+          }
+        ],
+        "ids": []
+      }
+    },
+    {
+      "nombre": "saltos de línea",
+      "entrada": "Paso 1\n[[019a2b3c-4d5e-7f60-8a1b-2c3d4e5f6a7b|bechamel]]",
+      "esperado": {
+        "segmentos": [
+          {
+            "texto": "Paso 1\n"
+          },
+          {
+            "ref": "019a2b3c-4d5e-7f60-8a1b-2c3d4e5f6a7b",
+            "texto": "bechamel"
+          }
+        ],
+        "ids": [
+          "019a2b3c-4d5e-7f60-8a1b-2c3d4e5f6a7b"
+        ]
+      }
+    }
+  ]
+}

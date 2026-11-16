@@ -1,0 +1,149 @@
+# Plan del MVP
+
+Una fase por sesión de Claude Code. Cada fase termina con `make lint test` en
+verde y los criterios marcados. Debajo de cada fase hay un prompt sugerido para arrancar.
+
+---
+
+## Fase 0 — Esqueleto
+
+- [ ] Monorepo con la estructura de `CLAUDE.md`.
+- [ ] `docker-compose.yml` con Postgres 17; `Makefile` con todos los comandos de `CLAUDE.md`.
+- [ ] Backend: `cmd/server`, `plataforma/` (config por env, pool pgx, slog JSON,
+      middlewares: request id, recover, log de acceso, timeout 10 s, límite de body 1 MB salvo `/media`).
+- [ ] Migración 0001: extensiones, función `normalizar`, tabla `usuarios` con fila `anonimo`.
+- [ ] `api/openapi.yaml` con `GET /salud`; `oapi-codegen` y `sqlc` cableados en `make gen`.
+- [ ] Respuestas de error problem+json centralizadas.
+- [ ] Frontend: Vite + React + TS strict + Tailwind + React Router + TanStack Query;
+      proxy `/api` → `:8080`; cliente `openapi-fetch` con tipos generados; layout base.
+- [ ] `testdata/compartido/` ya viene con los casos. Armar el lector de casos en Go y en TS (helper de test) y un test que recorra `nick.json`.
+- [ ] golangci-lint, eslint, Vitest, Playwright configurados (un test trivial cada uno).
+
+**Aceptación:** `make db-up migrate gen back` y `make front` muestran una página que llama a `/api/v1/salud` y dice "OK".
+
+> Prompt: *"Leé CLAUDE.md y docs/PLAN.md. Hacé la Fase 0. Proponé primero el plan y la lista de dependencias con versión."*
+
+---
+
+## Fase 1 — Usuarios y autenticación
+
+- [ ] Migración `sesiones`.
+- [ ] Dominio: validación y normalización de nick (con/sin `@`, reservados), política de contraseña.
+- [ ] argon2id, tokens de sesión, middleware que carga `UsuarioID` en el contexto.
+- [ ] `POST /auth/registro`, `/auth/ingreso`, `/auth/salida`, `GET /auth/yo`.
+- [ ] Rate limit en ingreso y registro; validación de `Origin`.
+- [ ] Front: `/registro` (con aviso de que la contraseña no se puede recuperar), `/ingresar`, rutas protegidas, menú con `@nick`, cerrar sesión.
+- [ ] Nick: pasa todos los casos de `testdata/compartido/nick.json` en Go y en TS.
+
+**Aceptación:**
+- Registrar `@David_93` guarda `david_93` y se muestra `@david_93`; `@anonimo` está reservado.
+- Nick repetido → `409 nick_tomado`. Login fallido no distingue usuario inexistente.
+- La cookie es `HttpOnly`; en DB no hay token en claro.
+- Test e2e: registro → logout → ingreso.
+
+---
+
+## Fase 2 — Recetas (núcleo)
+
+- [ ] Migración `recetas` con columnas derivadas e índices (ARQUITECTURA §3).
+- [ ] Dominio: R1, R2, R3, R10, R12, R13, R14; tags, cantidad, unidades y escalado según
+      ARQUITECTURA §5 y §5.1. Go y TS pasan **todos** los casos de
+      `testdata/compartido/{tags,cantidad,escalado}.json`.
+- [ ] `POST/GET/PUT/DELETE /recetas`, `PUT /recetas/{id}/visibilidad`, `GET /mis/recetas` (cursor), `GET /mis/tags`.
+- [ ] `GET /recetas/{id}?porciones=N`.
+- [ ] Front: lista de mis recetas, detalle con selector −/+ instantáneo, editor completo
+      (ingredientes con selector de unidad + "otra", pasos, observaciones, tags con sugerencias), parseo de `½`/`1,5`,
+      manejo de `409 conflicto_version`, cambio de visibilidad.
+
+**Aceptación:**
+- El ejemplo de §6 del spec se crea, se lee y escala a 2 porciones: 250 ml / 100 ml / "a gusto" igual.
+- `"Cocina Paraguaya"` → `cocina-paraguaya`; `#Salsa` y `salsa` no se duplican; 21 tags → 422.
+- Dos ediciones con la misma `version`: la segunda recibe 409.
+- Otro usuario no puede leer (404) ni editar una receta privada ajena.
+- Toda receta nueva es privada.
+
+---
+
+## Fase 3 — Referencias entre recetas
+
+- [ ] Parser de `[[id|texto]]` en Go y TS; ambos pasan `testdata/compartido/referencias.json`.
+- [ ] Migración `receta_referencias`; recalcular en cada guardado.
+- [ ] R4, R5, R6 (aviso de ciclo), R7 (`409 receta_en_uso` + `?confirmar=true`), R8.
+- [ ] `referenciasResueltas` en el detalle; `GET /recetas/{id}/usada-en`.
+- [ ] Front: autocompletado al escribir `[[`, enlaces en lectura, "Esta receta usa",
+      "Usada en", aviso de ciclo, diálogo de confirmación al borrar.
+
+**Aceptación:**
+- Salsa crema → bechamel: la bechamel muestra "Usada en: Salsa crema".
+- Referenciarse a sí misma → 422. A↔B se guarda con aviso.
+- Bechamel pasa a privada (de otro usuario) → en la salsa crema aparece "receta no disponible".
+
+---
+
+## Fase 4 — Fotos
+
+- [ ] Migración `media`; interfaz `Almacen` con disco local.
+- [ ] `POST /media`: validación por contenido, miniatura 320 + pantalla 1280, sin EXIF.
+- [ ] `GET /media/{id}/{tamano}` con control de visibilidad (R9).
+- [ ] Máx 10 fotos; la primera es portada; limpieza de media huérfana.
+- [ ] Front: subir, reordenar, quitar, descripción; portada en listas (miniatura).
+
+**Aceptación:** una foto de una receta privada da 404 para otro usuario; la portada aparece en las tarjetas.
+
+---
+
+## Fase 5 — Búsqueda
+
+- [ ] `GET /buscar/recetas` con niveles nombre > tags > ingredientes (ARQUITECTURA §6).
+- [ ] Búsqueda en `GET /mis/recetas?q=` con la misma lógica.
+- [ ] Prefijo `#` = tag exacto; tildes y mayúsculas ignoradas (R11).
+- [ ] `GET /buscar/usuarios`.
+- [ ] `make seed` con `SEED_USUARIOS` (datos realistas en español) y script de carga k6 de búsqueda.
+- [ ] Front: `/explorar` (recetas / usuarios), `/tags/:tag`, tags tocables en todas partes,
+      búsqueda con debounce de 250 ms.
+
+**Aceptación:**
+- Con recetas "Salsa de tomate" (nombre), "Pizza" con `#tomate` y "Guiso" con ingrediente "tomate", buscar `tomate` las devuelve en ese orden.
+- `#limon` encuentra `#limón`; `LIMÓN` también.
+- Con 100k usuarios / ~2M recetas: p95 < 150 ms en local (dejar el resultado de `EXPLAIN ANALYZE` en el PR).
+
+---
+
+## Fase 6 — Colecciones y perfil público
+
+- [ ] Migraciones `colecciones`, `coleccion_recetas`.
+- [ ] CRUD, agregar/quitar/reordenar, visibilidad (privada por defecto).
+- [ ] Solo se agregan recetas propias o públicas; las que dejan de ser visibles → "no disponible".
+- [ ] `GET /usuarios/{nick}`, `/usuarios/{nick}/recetas`, `/usuarios/{nick}/colecciones`.
+- [ ] Front: `/colecciones`, `/colecciones/:id`, botón "Agregar a colección" en el detalle, `/@:nick`.
+
+**Aceptación:** el perfil de otra persona muestra solo sus recetas y colecciones públicas; una colección privada ajena da 404.
+
+---
+
+## Fase 7 — Eliminar cuenta
+
+- [ ] `DELETE /usuarios/yo` en una transacción (ARQUITECTURA §9).
+- [ ] Autores eliminados se muestran como `@anonimo` en todos lados.
+- [ ] Front: `/cuenta` con la pregunta de conservar públicas, contraseña y confirmación final.
+
+**Aceptación:**
+- Con "Sí": sus recetas públicas siguen en la búsqueda con autor `@anonimo`; las privadas desaparecen; sus sesiones dejan de valer.
+- Con "No": desaparecen todas; en colecciones de otros quedan "no disponible".
+- El usuario eliminado no puede ingresar y su nick no se puede volver a registrar.
+
+---
+
+## Fase 8 — Copiar receta (basadaEn)
+
+- [ ] `POST /recetas/{id}/copias`; la copia es privada y del usuario actual.
+- [ ] Front: botón "Guardar una copia" en recetas públicas ajenas; "Basada en … de @nick" en el detalle.
+
+---
+
+## Fase 9 — Pulido
+
+- [ ] Revisar accesibilidad básica (foco, labels, contraste) y vista móvil.
+- [ ] e2e completo: registro → receta con referencia y foto → pública → otro usuario la busca, la agrega a su colección → el primero borra la cuenta conservando públicas.
+- [ ] Revisión de índices con `pg_stat_statements` sobre la carga de k6.
+- [ ] Actualizar `ARQUITECTURA.md` con lo que haya cambiado.

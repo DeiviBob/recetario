@@ -1,0 +1,416 @@
+{
+  "regla": "cantidadMostrada al escalar porciones",
+  "fuente": "docs/ARQUITECTURA.md §5.1",
+  "casos": [
+    {
+      "nombre": "ejemplo del spec: bechamel",
+      "entrada": {
+        "cantidad": 500,
+        "unidad": "ml",
+        "porcionesBase": 4,
+        "porcionesElegidas": 2
+      },
+      "esperado": "250 ml"
+    },
+    {
+      "nombre": "ejemplo del spec: crema",
+      "entrada": {
+        "cantidad": 200,
+        "unidad": "ml",
+        "porcionesBase": 4,
+        "porcionesElegidas": 2
+      },
+      "esperado": "100 ml"
+    },
+    {
+      "nombre": "sin cantidad no cambia (a gusto)",
+      "entrada": {
+        "cantidad": null,
+        "unidad": null,
+        "porcionesBase": 4,
+        "porcionesElegidas": 2
+      },
+      "esperado": null
+    },
+    {
+      "nombre": "10 a 100 → entero",
+      "entrada": {
+        "cantidad": 100,
+        "unidad": "g",
+        "porcionesBase": 3,
+        "porcionesElegidas": 1
+      },
+      "esperado": "33 g"
+    },
+    {
+      "nombre": "borde 10 → entero",
+      "entrada": {
+        "cantidad": 5,
+        "unidad": "g",
+        "porcionesBase": 1,
+        "porcionesElegidas": 2
+      },
+      "esperado": "10 g"
+    },
+    {
+      "nombre": "10,5 redondea mitad hacia arriba",
+      "entrada": {
+        "cantidad": 7,
+        "unidad": "g",
+        "porcionesBase": 2,
+        "porcionesElegidas": 3
+      },
+      "esperado": "11 g"
+    },
+    {
+      "nombre": "< 10 → 1 decimal",
+      "entrada": {
+        "cantidad": 3,
+        "unidad": "g",
+        "porcionesBase": 2,
+        "porcionesElegidas": 1
+      },
+      "esperado": "1,5 g"
+    },
+    {
+      "nombre": "2 g 3→1",
+      "entrada": {
+        "cantidad": 2,
+        "unidad": "g",
+        "porcionesBase": 3,
+        "porcionesElegidas": 1
+      },
+      "esperado": "0,7 g"
+    },
+    {
+      "nombre": "redondea a 0 → mínimo de la precisión",
+      "entrada": {
+        "cantidad": 0.1,
+        "unidad": "g",
+        "porcionesBase": 4,
+        "porcionesElegidas": 1
+      },
+      "esperado": "0,1 g"
+    },
+    {
+      "nombre": "≥ 100 → múltiplo de 5",
+      "entrada": {
+        "cantidad": 137,
+        "unidad": "g",
+        "porcionesBase": 2,
+        "porcionesElegidas": 4
+      },
+      "esperado": "275 g"
+    },
+    {
+      "nombre": "l < 1 → ml, y múltiplo de 5",
+      "entrada": {
+        "cantidad": 1,
+        "unidad": "l",
+        "porcionesBase": 3,
+        "porcionesElegidas": 1
+      },
+      "esperado": "335 ml"
+    },
+    {
+      "nombre": "≥ 1000 g → kg",
+      "entrada": {
+        "cantidad": 500,
+        "unidad": "g",
+        "porcionesBase": 4,
+        "porcionesElegidas": 12
+      },
+      "esperado": "1,5 kg"
+    },
+    {
+      "nombre": "998 redondea a 1000 → kg",
+      "entrada": {
+        "cantidad": 499,
+        "unidad": "g",
+        "porcionesBase": 1,
+        "porcionesElegidas": 2
+      },
+      "esperado": "1 kg"
+    },
+    {
+      "nombre": "kg < 1 → g",
+      "entrada": {
+        "cantidad": 1,
+        "unidad": "kg",
+        "porcionesBase": 4,
+        "porcionesElegidas": 1
+      },
+      "esperado": "250 g"
+    },
+    {
+      "nombre": "≥ 1000 ml → l",
+      "entrada": {
+        "cantidad": 800,
+        "unidad": "ml",
+        "porcionesBase": 2,
+        "porcionesElegidas": 3
+      },
+      "esperado": "1,2 l"
+    },
+    {
+      "nombre": "kg < 10 → hasta 2 decimales",
+      "entrada": {
+        "cantidad": 2,
+        "unidad": "kg",
+        "porcionesBase": 3,
+        "porcionesElegidas": 5
+      },
+      "esperado": "3,33 kg"
+    },
+    {
+      "nombre": "kg ≥ 10 → hasta 1 decimal, sin ceros sobrantes",
+      "entrada": {
+        "cantidad": 4,
+        "unidad": "kg",
+        "porcionesBase": 1,
+        "porcionesElegidas": 3
+      },
+      "esperado": "12 kg"
+    },
+    {
+      "nombre": "factor 1: no redondea a 5",
+      "entrada": {
+        "cantidad": 137,
+        "unidad": "g",
+        "porcionesBase": 2,
+        "porcionesElegidas": 2
+      },
+      "esperado": "137 g"
+    },
+    {
+      "nombre": "factor 1: no convierte",
+      "entrada": {
+        "cantidad": 1500,
+        "unidad": "g",
+        "porcionesBase": 4,
+        "porcionesElegidas": 4
+      },
+      "esperado": "1500 g"
+    },
+    {
+      "nombre": "factor 1: hasta 2 decimales",
+      "entrada": {
+        "cantidad": 2.25,
+        "unidad": "g",
+        "porcionesBase": 1,
+        "porcionesElegidas": 1
+      },
+      "esperado": "2,25 g"
+    },
+    {
+      "nombre": "1 taza 3→2",
+      "entrada": {
+        "cantidad": 1,
+        "unidad": "taza",
+        "porcionesBase": 3,
+        "porcionesElegidas": 2
+      },
+      "esperado": "⅔ taza"
+    },
+    {
+      "nombre": "mixto > 1 → plural",
+      "entrada": {
+        "cantidad": 1,
+        "unidad": "taza",
+        "porcionesBase": 2,
+        "porcionesElegidas": 3
+      },
+      "esperado": "1 ½ tazas"
+    },
+    {
+      "nombre": "1 taza 1→2",
+      "entrada": {
+        "cantidad": 1,
+        "unidad": "taza",
+        "porcionesBase": 1,
+        "porcionesElegidas": 2
+      },
+      "esperado": "2 tazas"
+    },
+    {
+      "nombre": "exactamente 1 → singular",
+      "entrada": {
+        "cantidad": 3,
+        "unidad": "taza",
+        "porcionesBase": 3,
+        "porcionesElegidas": 1
+      },
+      "esperado": "1 taza"
+    },
+    {
+      "nombre": "factor 1 en cocina también va en fracción",
+      "entrada": {
+        "cantidad": 0.5,
+        "unidad": "taza",
+        "porcionesBase": 1,
+        "porcionesElegidas": 1
+      },
+      "esperado": "½ taza"
+    },
+    {
+      "nombre": "0,3 → fracción más cercana ⅓",
+      "entrada": {
+        "cantidad": 0.3,
+        "unidad": "taza",
+        "porcionesBase": 1,
+        "porcionesElegidas": 1
+      },
+      "esperado": "⅓ taza"
+    },
+    {
+      "nombre": "más cercana es 1 → suma al entero",
+      "entrada": {
+        "cantidad": 0.9,
+        "unidad": "taza",
+        "porcionesBase": 1,
+        "porcionesElegidas": 1
+      },
+      "esperado": "1 taza"
+    },
+    {
+      "nombre": "1 cucharada 4→1",
+      "entrada": {
+        "cantidad": 1,
+        "unidad": "cucharada",
+        "porcionesBase": 4,
+        "porcionesElegidas": 1
+      },
+      "esperado": "¼ cucharada"
+    },
+    {
+      "nombre": "1 cucharadita 4→3",
+      "entrada": {
+        "cantidad": 1,
+        "unidad": "cucharadita",
+        "porcionesBase": 4,
+        "porcionesElegidas": 3
+      },
+      "esperado": "¾ cucharadita"
+    },
+    {
+      "nombre": "1 cucharadita 8→1",
+      "entrada": {
+        "cantidad": 1,
+        "unidad": "cucharadita",
+        "porcionesBase": 8,
+        "porcionesElegidas": 1
+      },
+      "esperado": "⅛ cucharadita"
+    },
+    {
+      "nombre": "mínimo ⅛",
+      "entrada": {
+        "cantidad": 1,
+        "unidad": "cucharadita",
+        "porcionesBase": 20,
+        "porcionesElegidas": 1
+      },
+      "esperado": "⅛ cucharadita"
+    },
+    {
+      "nombre": "1 pizca 4→8",
+      "entrada": {
+        "cantidad": 1,
+        "unidad": "pizca",
+        "porcionesBase": 4,
+        "porcionesElegidas": 8
+      },
+      "esperado": "2 pizcas"
+    },
+    {
+      "nombre": "'unidad' no se muestra",
+      "entrada": {
+        "cantidad": 3,
+        "unidad": "unidad",
+        "porcionesBase": 4,
+        "porcionesElegidas": 2
+      },
+      "esperado": "1 ½"
+    },
+    {
+      "nombre": "2 unidad 3→4",
+      "entrada": {
+        "cantidad": 2,
+        "unidad": "unidad",
+        "porcionesBase": 3,
+        "porcionesElegidas": 4
+      },
+      "esperado": "2 ⅔"
+    },
+    {
+      "nombre": "1 unidad 3→4",
+      "entrada": {
+        "cantidad": 1,
+        "unidad": "unidad",
+        "porcionesBase": 3,
+        "porcionesElegidas": 4
+      },
+      "esperado": "1 ⅓"
+    },
+    {
+      "nombre": "7 unidad 2→3",
+      "entrada": {
+        "cantidad": 7,
+        "unidad": "unidad",
+        "porcionesBase": 2,
+        "porcionesElegidas": 3
+      },
+      "esperado": "10 ½"
+    },
+    {
+      "nombre": "2 diente 4→1",
+      "entrada": {
+        "cantidad": 2,
+        "unidad": "diente",
+        "porcionesBase": 4,
+        "porcionesElegidas": 1
+      },
+      "esperado": "½ diente"
+    },
+    {
+      "nombre": "3 diente 4→8",
+      "entrada": {
+        "cantidad": 3,
+        "unidad": "diente",
+        "porcionesBase": 4,
+        "porcionesElegidas": 8
+      },
+      "esperado": "6 dientes"
+    },
+    {
+      "nombre": "otra unidad: < 10 → 1 decimal, sin plural",
+      "entrada": {
+        "cantidad": 1,
+        "unidad": "manojo",
+        "porcionesBase": 3,
+        "porcionesElegidas": 2
+      },
+      "esperado": "0,7 manojo"
+    },
+    {
+      "nombre": "otra unidad: ≥ 10 → entero, tal cual se escribió",
+      "entrada": {
+        "cantidad": 12,
+        "unidad": "gotas",
+        "porcionesBase": 4,
+        "porcionesElegidas": 6
+      },
+      "esperado": "18 gotas"
+    },
+    {
+      "nombre": "mínimo 1 porción",
+      "entrada": {
+        "cantidad": 1,
+        "unidad": "taza",
+        "porcionesBase": 4,
+        "porcionesElegidas": 0
+      },
+      "error": "porciones_invalidas"
+    }
+  ]
+}
