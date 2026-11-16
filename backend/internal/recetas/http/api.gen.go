@@ -105,8 +105,12 @@ type Foto struct {
 
 // FotoEntrada defines model for FotoEntrada.
 type FotoEntrada struct {
-	Descripcion *string            `json:"descripcion,omitempty"`
-	MediaId     openapi_types.UUID `json:"mediaId"`
+	// Descripcion Hasta 500 caracteres.
+	Descripcion *string `json:"descripcion,omitempty"`
+
+	// Id Si viene, se conserva; si no, se genera.
+	Id      *openapi_types.UUID `json:"id,omitempty"`
+	MediaId openapi_types.UUID  `json:"mediaId"`
 }
 
 // Ingrediente defines model for Ingrediente.
@@ -236,7 +240,7 @@ type Receta struct {
 	BasadaEn *BasadaEn `json:"basadaEn"`
 	CreadaEn time.Time `json:"creadaEn"`
 
-	// Fotos Hasta la Fase 4 siempre vacía.
+	// Fotos Hasta 10, en orden; la primera es la portada.
 	Fotos         []Foto             `json:"fotos"`
 	Id            openapi_types.UUID `json:"id"`
 	Ingredientes  []Ingrediente      `json:"ingredientes"`
@@ -267,7 +271,9 @@ type Receta struct {
 
 // RecetaEdicion defines model for RecetaEdicion.
 type RecetaEdicion struct {
-	// Fotos Tiene que venir vacía hasta la Fase 4 (si no, `foto_invalida`).
+	// Fotos Hasta 10 (`demasiados_elementos`), en orden; la primera es la portada. Cada
+	// `mediaId` tiene que ser una foto subida por el autor y no usada en otra
+	// receta → si no, `foto_invalida` en `fotos[i].mediaId`.
 	Fotos []FotoEntrada `json:"fotos"`
 
 	// Ingredientes Hasta 100. El orden del array es el orden de la receta.
@@ -300,7 +306,9 @@ type RecetaEnlace struct {
 
 // RecetaEntrada defines model for RecetaEntrada.
 type RecetaEntrada struct {
-	// Fotos Tiene que venir vacía hasta la Fase 4 (si no, `foto_invalida`).
+	// Fotos Hasta 10 (`demasiados_elementos`), en orden; la primera es la portada. Cada
+	// `mediaId` tiene que ser una foto subida por el autor y no usada en otra
+	// receta → si no, `foto_invalida` en `fotos[i].mediaId`.
 	Fotos []FotoEntrada `json:"fotos"`
 
 	// Ingredientes Hasta 100. El orden del array es el orden de la receta.
@@ -351,8 +359,11 @@ type ResumenReceta struct {
 	Id            openapi_types.UUID `json:"id"`
 	Nombre        string             `json:"nombre"`
 	PorcionesBase int                `json:"porcionesBase"`
-	Tags          []string           `json:"tags"`
-	Visibilidad   Visibilidad        `json:"visibilidad"`
+
+	// Portada `mediaId` de la primera foto (miniatura en `/media/{id}/miniatura`), o `null`.
+	Portada     *openapi_types.UUID `json:"portada"`
+	Tags        []string            `json:"tags"`
+	Visibilidad Visibilidad         `json:"visibilidad"`
 }
 
 // Visibilidad defines model for Visibilidad.

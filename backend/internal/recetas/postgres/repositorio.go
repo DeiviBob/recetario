@@ -202,6 +202,9 @@ func (r *Repositorio) ListarDeUsuario(ctx context.Context, usuarioID uuid.UUID, 
 			Tags:          f.Tags,
 			ActualizadaEn: f.ActualizadaEn,
 		}
+		if p, err := uuid.Parse(f.Portada); err == nil {
+			out[i].Portada = &p
+		}
 	}
 	return out, nil
 }

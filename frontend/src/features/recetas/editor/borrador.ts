@@ -25,18 +25,31 @@ export interface FilaTexto {
   texto: string;
 }
 
+export interface FilaFoto {
+  clave: string;
+  id?: string;
+  /** Foto ya subida (POST /media). */
+  mediaId: string;
+  descripcion: string;
+}
+
+/** Máximo de fotos por receta (R9). */
+export const FOTOS_MAX = 10;
+
 export interface BorradorReceta {
   nombre: string;
   porciones: string;
   ingredientes: FilaIngrediente[];
   pasos: FilaTexto[];
   observaciones: FilaTexto[];
+  /** En orden: la primera es la portada. */
+  fotos: FilaFoto[];
   tags: string[];
   /** Lo que está escrito en el campo de tags y todavía no es un chip. */
   tagPendiente: string;
 }
 
-export type Lista = "ingredientes" | "pasos" | "observaciones";
+export type Lista = "ingredientes" | "pasos" | "observaciones" | "fotos";
 
 /** Errores por campo: la clave es `campo` (nombre, porcionesBase, tags) o `<lista>:<clave>:<campo>`. */
 export type Errores = Record<string, string>;
@@ -64,6 +77,7 @@ export function borradorVacio(): BorradorReceta {
     ingredientes: [filaIngredienteVacia()],
     pasos: [filaTextoVacia()],
     observaciones: [],
+    fotos: [],
     tags: [],
     tagPendiente: "",
   };
@@ -104,6 +118,7 @@ export function borradorDesdeReceta(r: Receta): BorradorReceta {
     }),
     pasos: r.pasos.map((p) => ({ clave: nuevaClave(), id: p.id, texto: p.texto })),
     observaciones: r.observaciones.map((o) => ({ clave: nuevaClave(), id: o.id, texto: o.texto })),
+    fotos: r.fotos.map((f) => ({ clave: nuevaClave(), id: f.id, mediaId: f.mediaId, descripcion: f.descripcion ?? "" })),
     tags: r.tags,
     tagPendiente: "",
   };
@@ -129,7 +144,7 @@ export function entradaDesdeBorrador(b: BorradorReceta): ResultadoEntrada {
   const porciones = Number(b.porciones.trim());
   if (vacio(b.porciones) || !porcionesValidas(porciones)) errores.porcionesBase = "porciones_invalidas";
 
-  const claves: ClavesEnviadas = { ingredientes: [], pasos: [], observaciones: [] };
+  const claves: ClavesEnviadas = { ingredientes: [], pasos: [], observaciones: [], fotos: [] };
   const ingredientes: RecetaEntrada["ingredientes"] = [];
   for (const f of b.ingredientes) {
     if (vacio(f.nombre) && vacio(f.cantidad) && vacio(f.nota)) continue;
@@ -155,6 +170,10 @@ export function entradaDesdeBorrador(b: BorradorReceta): ResultadoEntrada {
       });
   const pasos = textos("pasos");
   const observaciones = textos("observaciones");
+  const fotos = b.fotos.map((f) => {
+    claves.fotos.push(f.clave);
+    return { ...(f.id ? { id: f.id } : {}), mediaId: f.mediaId, descripcion: opcional(f.descripcion) };
+  });
 
   const tags = normalizarTags([...b.tags, b.tagPendiente]);
   if (!tags.ok) errores.tags = tags.error;
@@ -169,13 +188,13 @@ export function entradaDesdeBorrador(b: BorradorReceta): ResultadoEntrada {
       ingredientes,
       pasos,
       observaciones,
-      fotos: [],
+      fotos,
       tags: tags.ok ? tags.tags : [],
     },
   };
 }
 
-const RUTA_FILA = /^(ingredientes|pasos|observaciones)\[(\d+)\]\.(\w+)$/u;
+const RUTA_FILA = /^(ingredientes|pasos|observaciones|fotos)\[(\d+)\]\.(\w+)$/u;
 
 /** Ubica los errores del 422 del servidor en las filas que se mandaron. */
 export function erroresDelServidor(errores: readonly ErrorCampo[], claves: ClavesEnviadas): Errores {
@@ -185,7 +204,7 @@ export function erroresDelServidor(errores: readonly ErrorCampo[], claves: Clave
     const lista = m?.[1] as Lista | undefined;
     const clave = lista && m?.[2] !== undefined ? claves[lista][Number(m[2])] : undefined;
     if (lista && clave && m?.[3]) r[campoDeFila(lista, clave, m[3])] = e.codigo;
-    else if (["nombre", "porcionesBase", "tags"].includes(e.campo)) r[e.campo] = e.codigo;
+    else if (["nombre", "porcionesBase", "tags", "fotos"].includes(e.campo)) r[e.campo] = e.codigo;
     else r.general = e.codigo;
   }
   return r;
@@ -195,7 +214,9 @@ export type Accion =
   | { tipo: "campo"; campo: "nombre" | "porciones"; valor: string }
   | { tipo: "ingrediente"; clave: string; cambios: Partial<Omit<FilaIngrediente, "clave" | "id">> }
   | { tipo: "texto"; lista: "pasos" | "observaciones"; clave: string; texto: string }
-  | { tipo: "agregar"; lista: Lista }
+  | { tipo: "agregar"; lista: Exclude<Lista, "fotos"> }
+  | { tipo: "agregarFoto"; mediaId: string }
+  | { tipo: "descripcionFoto"; clave: string; descripcion: string }
   | { tipo: "quitar"; lista: Lista; clave: string }
   | { tipo: "mover"; lista: Lista; clave: string; delta: -1 | 1 }
   | { tipo: "tagPendiente"; valor: string }
@@ -237,12 +258,29 @@ export function reducerBorrador(b: BorradorReceta, a: Accion): BorradorReceta {
     case "agregar":
       if (a.lista === "ingredientes") return { ...b, ingredientes: [...b.ingredientes, filaIngredienteVacia()] };
       return { ...b, [a.lista]: [...b[a.lista], filaTextoVacia()] };
+    case "agregarFoto":
+      if (b.fotos.length >= FOTOS_MAX) return b;
+      return { ...b, fotos: [...b.fotos, { clave: nuevaClave(), mediaId: a.mediaId, descripcion: "" }] };
+    case "descripcionFoto":
+      return { ...b, fotos: b.fotos.map((f) => (f.clave === a.clave ? { ...f, descripcion: a.descripcion } : f)) };
     case "quitar":
-      if (a.lista === "ingredientes") return { ...b, ingredientes: b.ingredientes.filter((f) => f.clave !== a.clave) };
-      return { ...b, [a.lista]: b[a.lista].filter((f) => f.clave !== a.clave) };
+      switch (a.lista) {
+        case "ingredientes":
+          return { ...b, ingredientes: b.ingredientes.filter((f) => f.clave !== a.clave) };
+        case "fotos":
+          return { ...b, fotos: b.fotos.filter((f) => f.clave !== a.clave) };
+        default:
+          return { ...b, [a.lista]: b[a.lista].filter((f) => f.clave !== a.clave) };
+      }
     case "mover":
-      if (a.lista === "ingredientes") return { ...b, ingredientes: mover(b.ingredientes, a.clave, a.delta) };
-      return { ...b, [a.lista]: mover(b[a.lista], a.clave, a.delta) };
+      switch (a.lista) {
+        case "ingredientes":
+          return { ...b, ingredientes: mover(b.ingredientes, a.clave, a.delta) };
+        case "fotos":
+          return { ...b, fotos: mover(b.fotos, a.clave, a.delta) };
+        default:
+          return { ...b, [a.lista]: mover(b[a.lista], a.clave, a.delta) };
+      }
     case "tagPendiente":
       return { ...b, tagPendiente: a.valor };
     case "agregarTag":

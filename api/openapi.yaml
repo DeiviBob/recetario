@@ -26,6 +26,11 @@ tags:
       Recetas propias: crear, leer, editar, borrar, visibilidad, listado y tags.
       Una receta se lee y se guarda entera; las escrituras mandan `version` y
       responden `409 conflicto_version` si no coincide (R13).
+  - name: media
+    description: |
+      Fotos (R9): se suben primero (`POST /media`) y la receta las referencia por
+      `mediaId` en `fotos[]`. Se guardan miniatura (320) y pantalla (1280) en JPEG
+      sin metadatos, con la misma visibilidad que la receta.
 
 paths:
   /auth/registro:
@@ -426,6 +431,135 @@ paths:
         "401":
           $ref: "#/components/responses/NoAutorizado"
 
+  /media:
+    post:
+      tags: [media]
+      operationId: subirMedia
+      summary: Sube una foto
+      description: |
+        `multipart/form-data` con un solo campo `archivo` (hasta 10 MB). Se valida por
+        contenido, no por extensión: JPEG, PNG o WebP (HEIC no: `415`). Se aplica la
+        orientación EXIF y se guardan miniatura (lado mayor 320) y pantalla (1280) en
+        JPEG sin metadatos (se borran EXIF y GPS). El original no se guarda.
+        La sesión y el límite de subidas (60 por hora) se verifican antes de leer el cuerpo.
+        Queda sin receta hasta que una receta la use en `fotos[]`; si en 24 h no se usa, se borra.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [archivo]
+              properties:
+                archivo:
+                  type: string
+                  format: binary
+      responses:
+        "201":
+          description: Foto guardada.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MediaSubida"
+        "400":
+          $ref: "#/components/responses/SolicitudInvalida"
+        "401":
+          $ref: "#/components/responses/NoAutorizado"
+        "413":
+          description: "`archivo_muy_grande`: más de 10 MB."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problema"
+        "415":
+          description: "`formato_no_soportado`: no es JPEG, PNG ni WebP (según el contenido)."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problema"
+        "422":
+          description: "`imagen_invalida` (no se puede decodificar) o `imagen_muy_grande` (más de 50 MP o un lado de más de 12000)."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problema"
+        "429":
+          $ref: "#/components/responses/DemasiadosIntentos"
+        "503":
+          $ref: "#/components/responses/NoDisponible"
+
+  /media/{id}/{tamano}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: tamano
+        in: path
+        required: true
+        schema:
+          type: string
+          enum: [miniatura, pantalla]
+    get:
+      tags: [media]
+      operationId: obtenerMedia
+      summary: Devuelve una versión de una foto
+      description: |
+        Misma visibilidad que la receta (R9): si está en una receta pública, la ve
+        cualquiera; si es privada, solo su dueño. Una foto todavía sin receta solo la ve
+        quien la subió. Si no se puede ver (o no existe, o el tamaño no es
+        `miniatura`/`pantalla`) → `404`, sin distinguir.
+        `Cache-Control: private, no-cache` con `ETag`: el navegador revalida cada vez y
+        la visibilidad se verifica antes del `304`.
+      security:
+        - {}
+        - cookieSesion: []
+      parameters:
+        - name: If-None-Match
+          in: header
+          required: false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: La imagen en JPEG.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+            ETag:
+              schema:
+                type: string
+            Vary:
+              schema:
+                type: string
+            X-Content-Type-Options:
+              schema:
+                type: string
+          content:
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+        "304":
+          description: No cambió (mismo `ETag`).
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+            ETag:
+              schema:
+                type: string
+            Vary:
+              schema:
+                type: string
+        "400":
+          $ref: "#/components/responses/SolicitudInvalida"
+        "404":
+          $ref: "#/components/responses/NoEncontrado"
+
   /salud:
     get:
       tags: [salud]
@@ -650,7 +784,7 @@ components:
             $ref: "#/components/schemas/Observacion"
         fotos:
           type: array
-          description: Hasta la Fase 4 siempre vacía.
+          description: Hasta 10, en orden; la primera es la portada.
           items:
             $ref: "#/components/schemas/Foto"
         tags:
@@ -738,12 +872,17 @@ components:
       type: object
       required: [mediaId]
       properties:
+        id:
+          type: string
+          format: uuid
+          description: Si viene, se conserva; si no, se genera.
         mediaId:
           type: string
           format: uuid
         descripcion:
           type: string
           nullable: true
+          description: Hasta 500 caracteres.
 
     RecetaEntrada:
       type: object
@@ -772,7 +911,10 @@ components:
             $ref: "#/components/schemas/ObservacionEntrada"
         fotos:
           type: array
-          description: Tiene que venir vacía hasta la Fase 4 (si no, `foto_invalida`).
+          description: |
+            Hasta 10 (`demasiados_elementos`), en orden; la primera es la portada. Cada
+            `mediaId` tiene que ser una foto subida por el autor y no usada en otra
+            receta → si no, `foto_invalida` en `fotos[i].mediaId`.
           items:
             $ref: "#/components/schemas/FotoEntrada"
         tags:
@@ -802,7 +944,7 @@ components:
 
     ResumenReceta:
       type: object
-      required: [id, nombre, visibilidad, porcionesBase, tags, actualizadaEn]
+      required: [id, nombre, visibilidad, porcionesBase, tags, portada, actualizadaEn]
       properties:
         id:
           type: string
@@ -817,6 +959,11 @@ components:
           type: array
           items:
             type: string
+        portada:
+          type: string
+          format: uuid
+          nullable: true
+          description: "`mediaId` de la primera foto (miniatura en `/media/{id}/miniatura`), o `null`."
         actualizadaEn:
           type: string
           format: date-time
@@ -919,6 +1066,19 @@ components:
           items:
             $ref: "#/components/schemas/Referenciable"
 
+    MediaSubida:
+      type: object
+      required: [mediaId, ancho, alto]
+      properties:
+        mediaId:
+          type: string
+          format: uuid
+        ancho:
+          type: integer
+          description: Del original ya orientado.
+        alto:
+          type: integer
+
     ListaTags:
       type: object
       required: [tags]
@@ -1015,7 +1175,8 @@ components:
         `contrasena_corta`, `contrasena_larga` (campo `contrasena`).
         Códigos de recetas (campo con ruta, ej. `ingredientes[2].cantidad`):
         `nombre_vacio`, `texto_vacio`, `muy_largo`, `demasiados_elementos`,
-        `porciones_invalidas`, `cantidad_invalida`, `id_repetido`, `foto_invalida`,
+        `porciones_invalidas`, `cantidad_invalida`, `id_repetido`, `foto_invalida`
+        (campo `fotos[i].mediaId`),
         `tag_muy_largo`, `demasiados_tags` (campo `tags`), `visibilidad_invalida`,
         `limite_invalido`, `referencia_invalida` y `referencia_propia` (campo del texto,
         ej. `pasos[1].texto`, con `ref`), `demasiadas_referencias` (campo `referencias`).

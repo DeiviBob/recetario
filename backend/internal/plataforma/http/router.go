@@ -12,7 +12,8 @@ import (
 const Prefijo = "/api/v1"
 
 const (
-	// PlazoSolicitud es el timeout por solicitud (PLAN Fase 0). Revisar para /media en la Fase 4.
+	// PlazoSolicitud es el timeout por solicitud (PLAN Fase 0). POST /media pone
+	// los suyos (media/http: 2 min para el cuerpo y 30 s para procesar).
 	PlazoSolicitud = 10 * time.Second
 	// LimiteCuerpoBytes es el máximo de cuerpo salvo en /media.
 	LimiteCuerpoBytes = 1 << 20
@@ -29,6 +30,11 @@ type Opciones struct {
 	Middlewares []func(http.Handler) http.Handler
 }
 
+// esSubidaDeMedia es POST /media: tiene sus propios plazos y tope de cuerpo.
+func esSubidaDeMedia(r *http.Request) bool {
+	return r.Method == http.MethodPost && r.URL.Path == Prefijo+"/media"
+}
+
 // NuevoRouter arma el router con los middlewares de plataforma y monta cada módulo.
 func NuevoRouter(logger *slog.Logger, opc Opciones, montajes ...Montaje) http.Handler {
 	r := chi.NewRouter()
@@ -37,7 +43,7 @@ func NuevoRouter(logger *slog.Logger, opc Opciones, montajes ...Montaje) http.Ha
 	// del recover para registrar también los 500 por panic. CSRF antes que la
 	// sesión: una escritura de un origen ajeno ni siquiera toca la base.
 	r.Use(RequestID, LogAcceso(logger), Recuperar(logger),
-		Timeout(PlazoSolicitud), LimiteCuerpo(LimiteCuerpoBytes, media),
+		Timeout(PlazoSolicitud, esSubidaDeMedia), LimiteCuerpo(LimiteCuerpoBytes, media),
 		IP, ProtegerEscrituras(opc.OrigenesPermitidos, media))
 	r.Use(opc.Middlewares...)
 

@@ -61,12 +61,53 @@ func (a *autores) NicksDe(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]s
 	return out, nil
 }
 
+// fotosFalsas reemplaza al módulo media (que tiene sus propios tests): acepta las
+// fotos registradas para cada usuario y que no estén en otra receta.
+type fotosFalsas struct {
+	mu     sync.Mutex
+	duenos map[uuid.UUID]uuid.UUID // mediaId → usuario
+	receta map[uuid.UUID]uuid.UUID // mediaId → receta
+}
+
+func (f *fotosFalsas) permitir(usuario uuid.UUID) uuid.UUID {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	id := uuid.New()
+	f.duenos[id] = usuario
+	return id
+}
+
+func (f *fotosFalsas) Asociar(_ context.Context, usuario, recetaID uuid.UUID, ids []uuid.UUID) ([]uuid.UUID, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var invalidos []uuid.UUID
+	for _, id := range ids {
+		r, usada := f.receta[id]
+		if f.duenos[id] != usuario || (usada && r != recetaID) {
+			invalidos = append(invalidos, id)
+		}
+	}
+	if len(invalidos) > 0 {
+		return invalidos, nil
+	}
+	for id, r := range f.receta {
+		if r == recetaID {
+			delete(f.receta, id)
+		}
+	}
+	for _, id := range ids {
+		f.receta[id] = recetaID
+	}
+	return nil, nil
+}
+
 type api struct {
 	t        *testing.T
 	pool     *pgxpool.Pool
 	router   http.Handler
 	sesiones *sesiones
 	autores  *autores
+	fotos    *fotosFalsas
 }
 
 func nuevaAPI(t *testing.T) *api {
@@ -74,12 +115,13 @@ func nuevaAPI(t *testing.T) *api {
 	pool := testdb.Pool(t)
 	logger := slog.New(slog.DiscardHandler)
 	s, a := &sesiones{}, &autores{}
-	svc := recetas.NuevoServicio(postgres.NuevoRepositorio(pool), a, time.Now)
+	f := &fotosFalsas{duenos: map[uuid.UUID]uuid.UUID{}, receta: map[uuid.UUID]uuid.UUID{}}
+	svc := recetas.NuevoServicio(postgres.NuevoRepositorio(pool), a, f, time.Now)
 	router := phttp.NuevoRouter(logger, phttp.Opciones{
 		OrigenesPermitidos: []string{origen},
 		Middlewares:        []func(http.Handler) http.Handler{sesion.Cargar(s, sesion.Cookies{}, time.Now, logger)},
 	}, recetashttp.Montar(recetashttp.NuevoServidor(svc), logger))
-	return &api{t: t, pool: pool, router: router, sesiones: s, autores: a}
+	return &api{t: t, pool: pool, router: router, sesiones: s, autores: a, fotos: f}
 }
 
 type usuario struct {
@@ -328,7 +370,7 @@ func TestCrear_Validacion(t *testing.T) {
 	}
 	for campo, codigo := range map[string]string{
 		"nombre": "nombre_vacio", "porcionesBase": "porciones_invalidas",
-		"ingredientes[0].cantidad": "cantidad_invalida", "fotos": "foto_invalida",
+		"ingredientes[0].cantidad": "cantidad_invalida",
 	} {
 		if p.campo(campo) != codigo {
 			t.Errorf("%s = %q, se esperaba %q", campo, p.campo(campo), codigo)

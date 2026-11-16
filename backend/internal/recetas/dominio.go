@@ -49,7 +49,7 @@ type Observacion struct {
 	Texto string    `json:"texto"`
 }
 
-// Foto de una receta (R9). En la Fase 2 la lista siempre está vacía.
+// Foto de una receta (R9). MediaID es una foto subida a media (nunca una ruta).
 type Foto struct {
 	ID          uuid.UUID `json:"id"`
 	Orden       int       `json:"orden"`
@@ -103,6 +103,10 @@ const (
 	ObservacionesMax     = 50
 	ObservacionLargoMax  = 2000
 	IngredienteNombreMax = 200
+	// FotosMax es el máximo de fotos de una receta (R9).
+	FotosMax = 10
+	// FotoDescripcionMax es el largo máximo de la descripción de una foto.
+	FotoDescripcionMax = 500
 )
 
 // errorDeDominio es un error con un código estable que viaja a la API tal cual.
@@ -268,10 +272,31 @@ func PrepararContenido(c Contenido, nuevoID GeneradorID) (Contenido, error) {
 		out.Observaciones = append(out.Observaciones, nuevo)
 	}
 
-	// Fotos llegan en la Fase 4 (media): hasta entonces no hay ningún mediaId válido.
-	out.Fotos = []Foto{}
-	if len(c.Fotos) > 0 {
-		v.agregar("fotos", ErrFotoInvalida)
+	// R9: hasta FotosMax, en orden (la primera es la portada). Que cada mediaId sea
+	// una foto del autor y libre lo verifica el servicio con el módulo media.
+	if len(c.Fotos) > FotosMax {
+		v.agregar("fotos", ErrDemasiadosElementos)
+	}
+	out.Fotos = make([]Foto, 0, len(c.Fotos))
+	medias := map[uuid.UUID]bool{}
+	for i, f := range c.Fotos {
+		campo := fmt.Sprintf("fotos[%d]", i)
+		id, err := asignarID(campo+".id", f.ID)
+		if err != nil {
+			return Contenido{}, err
+		}
+		switch {
+		case f.MediaID == uuid.Nil:
+			v.agregar(campo+".mediaId", ErrFotoInvalida)
+		case medias[f.MediaID]:
+			v.agregar(campo+".mediaId", ErrIDRepetido)
+		}
+		medias[f.MediaID] = true
+		nueva := Foto{ID: id, Orden: i, MediaID: f.MediaID, Descripcion: opcional(f.Descripcion)}
+		if nueva.Descripcion != nil && utf8.RuneCountInString(*nueva.Descripcion) > FotoDescripcionMax {
+			v.agregar(campo+".descripcion", ErrMuyLargo)
+		}
+		out.Fotos = append(out.Fotos, nueva)
 	}
 
 	tags, err := NormalizarTags(c.Tags)
@@ -317,4 +342,13 @@ func NombresIngredientes(ings []Ingrediente) string {
 		nombres[i] = ing.Nombre
 	}
 	return strings.Join(nombres, " ")
+}
+
+// MediaIDs son los mediaId de las fotos, en orden.
+func MediaIDs(fotos []Foto) []uuid.UUID {
+	out := make([]uuid.UUID, len(fotos))
+	for i, f := range fotos {
+		out[i] = f.MediaID
+	}
+	return out
 }

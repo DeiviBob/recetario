@@ -24,6 +24,7 @@ export type RecetaEnlace = components["schemas"]["RecetaEnlace"];
 export type ReferenciaResuelta = components["schemas"]["ReferenciaResuelta"];
 export type PaginaUsadaEn = components["schemas"]["PaginaUsadaEn"];
 export type Referenciable = components["schemas"]["Referenciable"];
+export type MediaSubida = components["schemas"]["MediaSubida"];
 
 /** Error con el problem+json del backend. El front decide el mensaje por `codigo`. */
 export class ErrorDeApi extends Error {

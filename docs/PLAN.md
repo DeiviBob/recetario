@@ -120,13 +120,29 @@ PK, 0,01 ms; autocompletado → `recetas_nombre_trgm` (q largo, 3 ms) y `recetas
 
 ## Fase 4 — Fotos
 
-- [ ] Migración `media`; interfaz `Almacen` con disco local.
-- [ ] `POST /media`: validación por contenido, miniatura 320 + pantalla 1280, sin EXIF.
-- [ ] `GET /media/{id}/{tamano}` con control de visibilidad (R9).
-- [ ] Máx 10 fotos; la primera es portada; limpieza de media huérfana.
-- [ ] Front: subir, reordenar, quitar, descripción; portada en listas (miniatura).
+- [x] Migración `media`; interfaz `Almacen` con disco local.
+- [x] `POST /media`: validación por contenido, miniatura 320 + pantalla 1280, sin EXIF.
+- [x] `GET /media/{id}/{tamano}` con control de visibilidad (R9).
+- [x] Máx 10 fotos; la primera es portada; limpieza de media huérfana.
+- [x] Front: subir, reordenar, quitar, descripción; portada en listas (miniatura).
+- [x] Agregados acordados: presupuesto de memoria por píxeles (`MEDIA_MEMORIA_MB`, peso
+      `ancho × alto × 10`, con test del pico real) y sesión + rate limit antes de leer el cuerpo.
 
-**Aceptación:** una foto de una receta privada da 404 para otro usuario; la portada aparece en las tarjetas.
+**Aceptación:**
+- [x] Una foto de una receta privada da 404 para otro usuario.
+- [x] La portada aparece en las tarjetas.
+
+✅ Verificado el 2026-11-16: cada criterio tiene test de punta a punta en Go con todos los módulos
+reales (`cmd/server/fotos_test.go`), en el servicio y HTTP de media (`internal/media/…`), en Vitest
+(`features/recetas/fotos.test.tsx`) y en Playwright contra la API real (`e2e/fotos.spec.ts`, que
+además baja la versión servida y comprueba que no tiene EXIF ni el GPS del fixture y que la
+orientación EXIF quedó aplicada: 400×200 con Orientation=6 → 200×400). `make lint test` en verde.
+Decisiones: sin HEIC y sin guardar el original (ARQUITECTURA §13.17–19); dudas resueltas en §14 (Fase 4).
+Pico de memoria medido procesando 4000×3000 con Orientation=6: ~90 MB contra 114 MB reservados.
+`EXPLAIN ANALYZE` (`media/postgres/repositorio_test.go`, ~40k recetas, 120k fotos + 2000 sin receta):
+limpieza → `Index Scan using media_huerfanas`, 0,07 ms; desasociar → `media_receta`, 0,06 ms;
+asociar → `media_pkey`, 0,03 ms. El listado de "Mis recetas" sigue con el mismo plan (la portada
+sale de la misma fila).
 
 ---
 

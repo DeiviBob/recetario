@@ -17,6 +17,7 @@ import { AvisoCiclo, EstaRecetaUsa, UsadaEn } from "./Referencias";
 import { SelectorPorciones } from "./SelectorPorciones";
 import { TextoConReferencias } from "./TextoConReferencias";
 import { EtiquetaVisibilidad } from "./Visibilidad";
+import { Galeria } from "./Galeria";
 
 function Acciones({ receta }: { receta: Receta }) {
   const navegar = useNavigate();
@@ -101,6 +102,8 @@ function Detalle({ receta, esMia }: { receta: Receta; esMia: boolean }) {
         )}
         {esMia && <Acciones receta={receta} />}
       </header>
+
+      <Galeria receta={receta} />
 
       <section aria-labelledby="titulo-ingredientes" className="space-y-3">
         <h2 id="titulo-ingredientes" className="text-xl font-semibold">

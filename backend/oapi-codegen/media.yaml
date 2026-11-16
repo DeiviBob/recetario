@@ -1,0 +1,10 @@
+# Genera el strict server del tag "media" (ver ARQUITECTURA §10).
+package: http
+output: internal/media/http/api.gen.go
+generate:
+  chi-server: true
+  strict-server: true
+  models: true
+output-options:
+  include-tags: [media]
+  skip-prune: false

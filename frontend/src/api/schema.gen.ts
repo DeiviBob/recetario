@@ -259,6 +259,59 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/media": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sube una foto
+         * @description `multipart/form-data` con un solo campo `archivo` (hasta 10 MB). Se valida por
+         *     contenido, no por extensión: JPEG, PNG o WebP (HEIC no: `415`). Se aplica la
+         *     orientación EXIF y se guardan miniatura (lado mayor 320) y pantalla (1280) en
+         *     JPEG sin metadatos (se borran EXIF y GPS). El original no se guarda.
+         *     La sesión y el límite de subidas (60 por hora) se verifican antes de leer el cuerpo.
+         *     Queda sin receta hasta que una receta la use en `fotos[]`; si en 24 h no se usa, se borra.
+         */
+        post: operations["subirMedia"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/media/{id}/{tamano}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                tamano: "miniatura" | "pantalla";
+            };
+            cookie?: never;
+        };
+        /**
+         * Devuelve una versión de una foto
+         * @description Misma visibilidad que la receta (R9): si está en una receta pública, la ve
+         *     cualquiera; si es privada, solo su dueño. Una foto todavía sin receta solo la ve
+         *     quien la subió. Si no se puede ver (o no existe, o el tamaño no es
+         *     `miniatura`/`pantalla`) → `404`, sin distinguir.
+         *     `Cache-Control: private, no-cache` con `ETag`: el navegador revalida cada vez y
+         *     la visibilidad se verifica antes del `304`.
+         */
+        get: operations["obtenerMedia"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/salud": {
         parameters: {
             query?: never;
@@ -381,7 +434,7 @@ export interface components {
             ingredientes: components["schemas"]["Ingrediente"][];
             pasos: components["schemas"]["Paso"][];
             observaciones: components["schemas"]["Observacion"][];
-            /** @description Hasta la Fase 4 siempre vacía. */
+            /** @description Hasta 10, en orden; la primera es la portada. */
             fotos: components["schemas"]["Foto"][];
             /** @description Normalizados, sin `#` (la app los muestra con `#`). */
             tags: string[];
@@ -436,8 +489,14 @@ export interface components {
             texto: string;
         };
         FotoEntrada: {
+            /**
+             * Format: uuid
+             * @description Si viene, se conserva; si no, se genera.
+             */
+            id?: string;
             /** Format: uuid */
             mediaId: string;
+            /** @description Hasta 500 caracteres. */
             descripcion?: string | null;
         };
         RecetaEntrada: {
@@ -451,7 +510,11 @@ export interface components {
             pasos: components["schemas"]["PasoEntrada"][];
             /** @description Hasta 50. */
             observaciones: components["schemas"]["ObservacionEntrada"][];
-            /** @description Tiene que venir vacía hasta la Fase 4 (si no, `foto_invalida`). */
+            /**
+             * @description Hasta 10 (`demasiados_elementos`), en orden; la primera es la portada. Cada
+             *     `mediaId` tiene que ser una foto subida por el autor y no usada en otra
+             *     receta → si no, `foto_invalida` en `fotos[i].mediaId`.
+             */
             fotos: components["schemas"]["FotoEntrada"][];
             /** @description Con o sin `#`; se normalizan. Hasta 20, de hasta 30 caracteres. */
             tags: string[];
@@ -471,6 +534,11 @@ export interface components {
             visibilidad: components["schemas"]["Visibilidad"];
             porcionesBase: number;
             tags: string[];
+            /**
+             * Format: uuid
+             * @description `mediaId` de la primera foto (miniatura en `/media/{id}/miniatura`), o `null`.
+             */
+            portada: string | null;
             /** Format: date-time */
             actualizadaEn: string;
         };
@@ -519,6 +587,13 @@ export interface components {
         };
         ListaReferenciables: {
             recetas: components["schemas"]["Referenciable"][];
+        };
+        MediaSubida: {
+            /** Format: uuid */
+            mediaId: string;
+            /** @description Del original ya orientado. */
+            ancho: number;
+            alto: number;
         };
         ListaTags: {
             tags: string[];
@@ -617,7 +692,8 @@ export interface components {
          *     `contrasena_corta`, `contrasena_larga` (campo `contrasena`).
          *     Códigos de recetas (campo con ruta, ej. `ingredientes[2].cantidad`):
          *     `nombre_vacio`, `texto_vacio`, `muy_largo`, `demasiados_elementos`,
-         *     `porciones_invalidas`, `cantidad_invalida`, `id_repetido`, `foto_invalida`,
+         *     `porciones_invalidas`, `cantidad_invalida`, `id_repetido`, `foto_invalida`
+         *     (campo `fotos[i].mediaId`),
          *     `tag_muy_largo`, `demasiados_tags` (campo `tags`), `visibilidad_invalida`,
          *     `limite_invalido`, `referencia_invalida` y `referencia_propia` (campo del texto,
          *     ej. `pasos[1].texto`, con `ref`), `demasiadas_referencias` (campo `referencias`).
@@ -1039,6 +1115,105 @@ export interface operations {
                 };
             };
             401: components["responses"]["NoAutorizado"];
+        };
+    };
+    subirMedia: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": {
+                    /** Format: binary */
+                    archivo: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Foto guardada. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MediaSubida"];
+                };
+            };
+            400: components["responses"]["SolicitudInvalida"];
+            401: components["responses"]["NoAutorizado"];
+            /** @description `archivo_muy_grande`: más de 10 MB. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problema"];
+                };
+            };
+            /** @description `formato_no_soportado`: no es JPEG, PNG ni WebP (según el contenido). */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problema"];
+                };
+            };
+            /** @description `imagen_invalida` (no se puede decodificar) o `imagen_muy_grande` (más de 50 MP o un lado de más de 12000). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problema"];
+                };
+            };
+            429: components["responses"]["DemasiadosIntentos"];
+            503: components["responses"]["NoDisponible"];
+        };
+    };
+    obtenerMedia: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-None-Match"?: string;
+            };
+            path: {
+                id: string;
+                tamano: "miniatura" | "pantalla";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description La imagen en JPEG. */
+            200: {
+                headers: {
+                    "Cache-Control"?: string;
+                    ETag?: string;
+                    Vary?: string;
+                    "X-Content-Type-Options"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/jpeg": string;
+                };
+            };
+            /** @description No cambió (mismo `ETag`). */
+            304: {
+                headers: {
+                    "Cache-Control"?: string;
+                    ETag?: string;
+                    Vary?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["SolicitudInvalida"];
+            404: components["responses"]["NoEncontrado"];
         };
     };
     obtenerSalud: {

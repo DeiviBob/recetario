@@ -15,6 +15,8 @@ type Resumen struct {
 	PorcionesBase int
 	Tags          []string
 	ActualizadaEn time.Time
+	// Portada es el mediaId de la primera foto (nil si no tiene).
+	Portada *uuid.UUID
 }
 
 // Cursor de "mis recetas": la última fila de la página anterior (keyset).
@@ -71,6 +73,13 @@ type RecetaDe struct {
 	ID        uuid.UUID
 	Nombre    string
 	UsuarioID uuid.UUID
+}
+
+// Fotos es lo que recetas necesita del módulo media (lo implementa media.Servicio):
+// dejar en la receta las fotos mediaIDs, en la transacción del guardado. Devuelve
+// las que no se pueden usar (ajenas, inexistentes o de otra receta).
+type Fotos interface {
+	Asociar(ctx context.Context, usuario, recetaID uuid.UUID, mediaIDs []uuid.UUID) (invalidos []uuid.UUID, err error)
 }
 
 // Autores da el nick visible del autor de una receta (lo implementa el módulo

@@ -245,7 +245,9 @@ func (q *Queries) InsertarReferencias(ctx context.Context, arg InsertarReferenci
 }
 
 const listarRecetasDeUsuario = `-- name: ListarRecetasDeUsuario :many
-SELECT id, nombre, visibilidad, porciones_base, tags, actualizada_en
+SELECT id, nombre, visibilidad, porciones_base, tags, actualizada_en,
+       -- Portada = mediaId de la primera foto; '' si no tiene (sqlc no infiere nulos acá).
+       COALESCE(fotos -> 0 ->> 'mediaId', '')::text AS portada
 FROM recetas
 WHERE usuario_id = $1
   AND eliminado_en IS NULL
@@ -268,6 +270,7 @@ type ListarRecetasDeUsuarioRow struct {
 	PorcionesBase int32
 	Tags          []string
 	ActualizadaEn time.Time
+	Portada       string
 }
 
 // Keyset sobre (actualizada_en, id) con el índice recetas_usuario_actualizada.
@@ -293,6 +296,7 @@ func (q *Queries) ListarRecetasDeUsuario(ctx context.Context, arg ListarRecetasD
 			&i.PorcionesBase,
 			&i.Tags,
 			&i.ActualizadaEn,
+			&i.Portada,
 		); err != nil {
 			return nil, err
 		}

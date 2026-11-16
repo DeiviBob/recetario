@@ -90,9 +90,17 @@ func LogAcceso(logger *slog.Logger) func(http.Handler) http.Handler {
 // Timeout pone un plazo al contexto de la solicitud. Las operaciones que
 // respetan el contexto (pgx, llamadas salientes) se cancelan; si el handler
 // vuelve sin haber escrito nada y el plazo venció, responde 503 tiempo_agotado.
-func Timeout(plazo time.Duration) func(http.Handler) http.Handler {
+// Las solicitudes para las que algún excepto da true ponen sus propios plazos
+// (subida de fotos, ARQUITECTURA §8).
+func Timeout(plazo time.Duration, excepto ...func(*http.Request) bool) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			for _, e := range excepto {
+				if e(r) {
+					next.ServeHTTP(w, r)
+					return
+				}
+			}
 			ctx, cancel := context.WithTimeout(r.Context(), plazo)
 			defer cancel()
 			rw := envolver(w)

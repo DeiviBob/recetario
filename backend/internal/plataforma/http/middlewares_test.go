@@ -187,3 +187,30 @@ func TestPlazoDelRouterEs10Segundos(t *testing.T) {
 		t.Errorf("plazo = %v, se esperaban ~10 s", plazo)
 	}
 }
+
+func TestTimeout_SubidaDeMediaQuedaAfuera(t *testing.T) {
+	plazos := map[string]bool{}
+	router := NuevoRouter(slog.New(slog.DiscardHandler), Opciones{}, func(r chi.Router) {
+		anotar := func(w http.ResponseWriter, r *http.Request) {
+			_, tiene := r.Context().Deadline()
+			plazos[r.Method+" "+r.URL.Path] = tiene
+			w.WriteHeader(http.StatusNoContent)
+		}
+		r.Post("/media", anotar)
+		r.Get("/media/x", anotar)
+		r.Post("/recetas", anotar)
+	})
+	for _, req := range []*http.Request{
+		httptest.NewRequest(http.MethodPost, Prefijo+"/media", nil),
+		httptest.NewRequest(http.MethodGet, Prefijo+"/media/x", nil),
+		httptest.NewRequest(http.MethodPost, Prefijo+"/recetas", nil),
+	} {
+		router.ServeHTTP(httptest.NewRecorder(), req)
+	}
+	want := map[string]bool{"POST /api/v1/media": false, "GET /api/v1/media/x": true, "POST /api/v1/recetas": true}
+	for k, v := range want {
+		if plazos[k] != v {
+			t.Errorf("%s: con plazo = %v, se esperaba %v", k, plazos[k], v)
+		}
+	}
+}

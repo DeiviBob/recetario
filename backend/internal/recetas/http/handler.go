@@ -113,7 +113,7 @@ func (h *Servidor) ListarMisRecetas(ctx context.Context, req ListarMisRecetasReq
 	for i, r := range p.Recetas {
 		out.Recetas[i] = ResumenReceta{
 			Id: r.ID, Nombre: r.Nombre, Visibilidad: Visibilidad(r.Visibilidad),
-			PorcionesBase: r.PorcionesBase, Tags: r.Tags, ActualizadaEn: r.ActualizadaEn,
+			PorcionesBase: r.PorcionesBase, Tags: r.Tags, ActualizadaEn: r.ActualizadaEn, Portada: r.Portada,
 		}
 	}
 	if p.SiguienteCursor != "" {
@@ -214,7 +214,7 @@ func contenidoDe(b RecetaEntrada) recetas.Contenido {
 		c.Observaciones[i] = recetas.Observacion{ID: idDe(o.Id), Texto: o.Texto}
 	}
 	for i, f := range b.Fotos {
-		c.Fotos[i] = recetas.Foto{MediaID: f.MediaId, Descripcion: f.Descripcion}
+		c.Fotos[i] = recetas.Foto{ID: idDe(f.Id), MediaID: f.MediaId, Descripcion: f.Descripcion}
 	}
 	return c
 }

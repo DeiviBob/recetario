@@ -52,7 +52,9 @@ WHERE id = @id AND eliminado_en IS NULL;
 -- name: ListarRecetasDeUsuario :many
 -- Keyset sobre (actualizada_en, id) con el índice recetas_usuario_actualizada.
 -- La primera página pasa un cursor "infinito" (sin OR: así el índice acota el rango).
-SELECT id, nombre, visibilidad, porciones_base, tags, actualizada_en
+SELECT id, nombre, visibilidad, porciones_base, tags, actualizada_en,
+       -- Portada = mediaId de la primera foto; '' si no tiene (sqlc no infiere nulos acá).
+       COALESCE(fotos -> 0 ->> 'mediaId', '')::text AS portada
 FROM recetas
 WHERE usuario_id = @usuario_id
   AND eliminado_en IS NULL

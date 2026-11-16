@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"runtime"
 	"syscall"
 	"time"
 
@@ -19,19 +18,8 @@ import (
 
 	"recetario/internal/plataforma/config"
 	"recetario/internal/plataforma/db"
-	phttp "recetario/internal/plataforma/http"
-	"recetario/internal/plataforma/limite"
 	plog "recetario/internal/plataforma/log"
-	"recetario/internal/plataforma/salud"
-	saludhttp "recetario/internal/plataforma/salud/http"
-	saludpg "recetario/internal/plataforma/salud/postgres"
-	"recetario/internal/plataforma/sesion"
-	"recetario/internal/recetas"
-	recetashttp "recetario/internal/recetas/http"
-	recetaspg "recetario/internal/recetas/postgres"
 	"recetario/internal/usuarios"
-	usuarioshttp "recetario/internal/usuarios/http"
-	usuariospg "recetario/internal/usuarios/postgres"
 	"recetario/migrations"
 )
 
@@ -65,37 +53,16 @@ func correr() error {
 		return err
 	}
 
-	var limitador limite.Limitador = limite.NuevoEnMemoria(time.Now)
-	if cfg.LimitesDesactivados {
-		logger.Warn("rate limit desactivado (LIMITES_DESACTIVADOS=1, solo dev)")
-		limitador = limite.SinLimite{}
+	a, err := armar(cfg, pool, logger, usuarios.ParamsProduccion)
+	if err != nil {
+		return err
 	}
-	cookies := sesion.Cookies{Secure: cfg.Entorno != config.EntornoDev}
-
-	usuariosSvc := usuarios.NuevoServicio(
-		usuariospg.NuevoRepositorio(pool),
-		usuarios.NuevoArgon2(usuarios.ParamsProduccion, runtime.NumCPU()),
-		limitador, time.Now,
-	)
-
-	// usuarios.Servicio implementa recetas.Autores (nick visible del autor).
-	recetasSvc := recetas.NuevoServicio(recetaspg.NuevoRepositorio(pool), usuariosSvc, time.Now)
-
-	saludH := saludhttp.NuevoServidor(salud.NuevoServicio(saludpg.New(pool)), logger)
-	usuariosH := usuarioshttp.NuevoServidor(usuariosSvc, cookies, time.Now)
-	router := phttp.NuevoRouter(logger,
-		phttp.Opciones{
-			OrigenesPermitidos: cfg.OrigenesPermitidos,
-			Middlewares:        []func(http.Handler) http.Handler{sesion.Cargar(usuariosSvc, cookies, time.Now, logger)},
-		},
-		saludhttp.Montar(saludH, logger),
-		usuarioshttp.Montar(usuariosH, logger),
-		recetashttp.Montar(recetashttp.NuevoServidor(recetasSvc), logger),
-	)
+	defer func() { _ = a.cerrar() }()
+	go limpiarMedia(ctx, a.media, logger)
 
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,
-		Handler:           router,
+		Handler:           a.handler,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      30 * time.Second,

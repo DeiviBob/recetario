@@ -83,12 +83,46 @@ type Pagina struct {
 type Servicio struct {
 	repo    Repositorio
 	autores Autores
+	fotos   Fotos
 	reloj   func() time.Time
 }
 
 // NuevoServicio crea el servicio. reloj es time.Now en main.
-func NuevoServicio(repo Repositorio, autores Autores, reloj func() time.Time) *Servicio {
-	return &Servicio{repo: repo, autores: autores, reloj: reloj}
+func NuevoServicio(repo Repositorio, autores Autores, fotos Fotos, reloj func() time.Time) *Servicio {
+	return &Servicio{repo: repo, autores: autores, fotos: fotos, reloj: reloj}
+}
+
+// PuedeVerReceta dice si viewer puede ver la receta (propia o pública, no borrada).
+// Lo usa media para servir las fotos con la misma visibilidad (R9).
+func (s *Servicio) PuedeVerReceta(ctx context.Context, viewer uuid.UUID, conSesion bool, id uuid.UUID) (bool, error) {
+	r, err := s.repo.PorID(ctx, id)
+	if errors.Is(err, ErrNoEncontrada) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return r.PuedeVer(viewer, conSesion), nil
+}
+
+// asociarFotos deja en la receta las fotos del contenido (ARQUITECTURA §5 paso 8),
+// en la transacción del guardado. Si alguna no se puede usar → 422 foto_invalida
+// en su campo y la transacción se deshace.
+func (s *Servicio) asociarFotos(ctx context.Context, usuario, id uuid.UUID, fotos []Foto) error {
+	invalidos, err := s.fotos.Asociar(ctx, usuario, id, MediaIDs(fotos))
+	if err != nil {
+		return fmt.Errorf("asociar fotos: %w", err)
+	}
+	if len(invalidos) == 0 {
+		return nil
+	}
+	var v ErrorValidacion
+	for i, f := range fotos {
+		if contiene(invalidos, f.MediaID) {
+			v.agregar(fmt.Sprintf("fotos[%d].mediaId", i), ErrFotoInvalida)
+		}
+	}
+	return &v
 }
 
 func (s *Servicio) ahora() time.Time {
@@ -116,6 +150,9 @@ func (s *Servicio) Crear(ctx context.Context, usuario uuid.UUID, autenticado boo
 			return err
 		}
 		if err := s.repo.Crear(ctx, id, usuario, listo, s.ahora()); err != nil {
+			return err
+		}
+		if err := s.asociarFotos(ctx, usuario, id, listo.Fotos); err != nil {
 			return err
 		}
 		d, err = s.guardarDerivados(ctx, usuario, id, refs)
@@ -303,6 +340,9 @@ func (s *Servicio) Actualizar(ctx context.Context, usuario uuid.UUID, autenticad
 		if _, err := s.repo.Actualizar(ctx, id, version, listo, s.ahora()); errors.Is(err, ErrNoEncontrada) {
 			return s.conflicto(ctx, id)
 		} else if err != nil {
+			return err
+		}
+		if err := s.asociarFotos(ctx, usuario, id, listo.Fotos); err != nil {
 			return err
 		}
 		d, err = s.guardarDerivados(ctx, usuario, id, refs)

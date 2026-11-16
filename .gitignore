@@ -3,6 +3,7 @@
 
 # backend
 /backend/bin/
+/backend/server
 /data/
 
 # frontend

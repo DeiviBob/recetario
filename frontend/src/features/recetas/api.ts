@@ -4,6 +4,7 @@ import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClie
 import {
   api,
   ErrorDeApi,
+  type MediaSubida,
   type PaginaRecetas,
   type PaginaUsadaEn,
   type Receta,
@@ -174,5 +175,23 @@ export function useReferenciables(q: string, excluir: string | undefined, habili
     enabled: habilitado,
     staleTime: 30_000,
     placeholderData: keepPreviousData,
+  });
+}
+
+/** Sube una foto (POST /media, multipart). Queda sin receta hasta que se guarde la receta. */
+export function useSubirFoto() {
+  return useMutation({
+    mutationFn: async (archivo: File): Promise<MediaSubida> => {
+      const form = new FormData();
+      form.append("archivo", archivo, archivo.name);
+      const { data, error, response } = await api.POST("/media", {
+        // El contrato tipa el binario como string: el serializador manda el FormData tal cual
+        // (sin Content-Type propio, así el navegador pone el boundary).
+        body: { archivo: "" },
+        bodySerializer: () => form,
+      });
+      if (data === undefined) throw new ErrorDeApi(response.status, error);
+      return data;
+    },
   });
 }

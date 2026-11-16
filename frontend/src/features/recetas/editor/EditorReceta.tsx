@@ -13,6 +13,7 @@ import {
   type BorradorReceta,
   type Errores,
 } from "./borrador";
+import { CampoFotos } from "./CampoFotos";
 import { CampoTags } from "./CampoTags";
 import { DialogoSalir } from "./DialogoSalir";
 import { ErrorCampo } from "./ErrorCampo";
@@ -43,6 +44,7 @@ export function EditorReceta({ titulo, inicial, version, guardar, onRecargar, re
   const [errores, setErrores] = useState<Errores>({});
   const [enviando, setEnviando] = useState(false);
   const [conflicto, setConflicto] = useState<{ versionActual: number } | null>(null);
+  const [fotosSubiendo, setFotosSubiendo] = useState(0);
   const { blocker, permitirSalida } = useAvisoSinGuardar(estaSucio(borrador, base));
 
   async function enviar(versionAUsar: number | undefined) {
@@ -116,6 +118,7 @@ export function EditorReceta({ titulo, inicial, version, guardar, onRecargar, re
           filas={borrador.pasos} errores={errores} dispatch={dispatch} recetaId={recetaId} />
         <ListaTextos lista="observaciones" titulo="Observaciones" singular="observación" recetaId={recetaId}
           textoAgregar="Agregar observación" filas={borrador.observaciones} errores={errores} dispatch={dispatch} />
+        <CampoFotos fotos={borrador.fotos} errores={errores} dispatch={dispatch} onSubiendo={setFotosSubiendo} />
         <CampoTags tags={borrador.tags} pendiente={borrador.tagPendiente} error={errores.tags} dispatch={dispatch} />
 
         {conflicto && (
@@ -137,8 +140,8 @@ export function EditorReceta({ titulo, inicial, version, guardar, onRecargar, re
         )}
 
         <div className="flex items-center gap-4">
-          <button type="submit" disabled={enviando} className={claseBotonPrimario}>
-            {enviando ? "Guardando…" : "Guardar"}
+          <button type="submit" disabled={enviando || fotosSubiendo > 0} className={claseBotonPrimario}>
+            {enviando ? "Guardando…" : fotosSubiendo > 0 ? "Esperando las fotos…" : "Guardar"}
           </button>
           <Link to={volverA} className="text-stone-700 underline hover:text-orange-700">
             Cancelar

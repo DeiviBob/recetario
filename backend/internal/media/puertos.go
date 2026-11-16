@@ -1,0 +1,61 @@
+package media
+
+import (
+	"context"
+	"io"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+// Almacen guarda los archivos de las versiones (ARQUITECTURA §8). Las claves las
+// arma el servicio a partir del id; nunca llegan a la API (R9).
+type Almacen interface {
+	Guardar(ctx context.Context, clave string, datos []byte) error
+	// Abrir devuelve ErrNoEncontrada si no existe.
+	Abrir(ctx context.Context, clave string) (io.ReadCloser, int64, error)
+	// Borrar no falla si ya no existe.
+	Borrar(ctx context.Context, clave string) error
+}
+
+// Media es una fila de media.
+type Media struct {
+	ID             uuid.UUID
+	UsuarioID      uuid.UUID
+	RecetaID       *uuid.UUID // nil = subida pero todavía no asociada a una receta
+	ClaveMiniatura string
+	ClavePantalla  string
+	Ancho, Alto    int
+	Bytes          int
+	CreadoEn       time.Time
+}
+
+// Clave de una versión.
+func (m Media) Clave(t Tamano) string {
+	if t == Miniatura {
+		return m.ClaveMiniatura
+	}
+	return m.ClavePantalla
+}
+
+// Repositorio es lo que el módulo necesita de la base (lo implementa media/postgres).
+type Repositorio interface {
+	Crear(ctx context.Context, m Media) error
+	// PorID devuelve ErrNoEncontrada si no existe.
+	PorID(ctx context.Context, id uuid.UUID) (Media, error)
+	// Asociar asocia a la receta las media de ids que son del usuario y están libres
+	// o ya eran de esa receta; devuelve los ids que sí quedaron asociados.
+	Asociar(ctx context.Context, usuario, recetaID uuid.UUID, ids []uuid.UUID, ahora time.Time) ([]uuid.UUID, error)
+	// Desasociar suelta las media de la receta que no están en ids (fotos quitadas).
+	Desasociar(ctx context.Context, recetaID uuid.UUID, conservar []uuid.UUID, ahora time.Time) error
+	// Huerfanas son media sin receta desde antes de limite (por asociado_en o creado_en).
+	Huerfanas(ctx context.Context, limite time.Time, max int) ([]Media, error)
+	// Borrar borra la fila solo si sigue sin receta; dice si la borró.
+	Borrar(ctx context.Context, id uuid.UUID) (bool, error)
+}
+
+// Recetas es lo que media necesita del módulo recetas (lo implementa recetas.Servicio):
+// si quien mira puede ver la receta (propia o pública, no borrada).
+type Recetas interface {
+	PuedeVerReceta(ctx context.Context, viewer uuid.UUID, conSesion bool, recetaID uuid.UUID) (bool, error)
+}

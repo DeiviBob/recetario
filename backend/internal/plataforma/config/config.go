@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
+	"strconv"
 	"strings"
 )
 
@@ -29,7 +30,17 @@ type Config struct {
 	OrigenesPermitidos []string
 	// LimitesDesactivados apaga el rate limit. Solo se acepta en dev (lo usa el e2e).
 	LimitesDesactivados bool
+	// MediaDir es el directorio de las fotos (almacén en disco, ARQUITECTURA §8).
+	MediaDir string
+	// MediaMemoriaBytes es el presupuesto de memoria para procesar fotos a la vez.
+	MediaMemoriaBytes int64
 }
+
+// MediaDirDev es el directorio de fotos por defecto en desarrollo.
+const MediaDirDev = "./data/media"
+
+// mediaMemoriaMBPorDefecto alcanza para ~4 fotos de 12 MP a la vez (media.BytesPorPixel).
+const mediaMemoriaMBPorDefecto = 512
 
 // OrigenDev es el origen de Vite en desarrollo.
 const OrigenDev = "http://localhost:5173"
@@ -94,6 +105,19 @@ func Cargar(leer func(string) (string, bool)) (Config, error) {
 	default:
 		errs = append(errs, fmt.Errorf("%w: LIMITES_DESACTIVADOS=%q (0|1)", ErrValorInvalido, v))
 	}
+
+	switch c.MediaDir = valor("MEDIA_DIR", ""); {
+	case c.MediaDir != "":
+	case c.Entorno == EntornoDev:
+		c.MediaDir = MediaDirDev
+	default:
+		errs = append(errs, fmt.Errorf("%w: MEDIA_DIR (obligatoria fuera de dev)", ErrFaltaVariable))
+	}
+	mb, err := strconv.Atoi(valor("MEDIA_MEMORIA_MB", strconv.Itoa(mediaMemoriaMBPorDefecto)))
+	if err != nil || mb <= 0 {
+		errs = append(errs, fmt.Errorf("%w: MEDIA_MEMORIA_MB (entero mayor que 0)", ErrValorInvalido))
+	}
+	c.MediaMemoriaBytes = int64(mb) << 20
 
 	if len(errs) > 0 {
 		return Config{}, errors.Join(errs...)

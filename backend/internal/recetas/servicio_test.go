@@ -53,10 +53,51 @@ func (a *autores) NicksDe(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]s
 	return out, nil
 }
 
+// fotosFalsas reemplaza al módulo media (que tiene sus propios tests): acepta las
+// fotos registradas para cada usuario y que no estén en otra receta.
+type fotosFalsas struct {
+	mu     sync.Mutex
+	duenos map[uuid.UUID]uuid.UUID // mediaId → usuario
+	receta map[uuid.UUID]uuid.UUID // mediaId → receta
+}
+
+func (f *fotosFalsas) permitir(usuario uuid.UUID) uuid.UUID {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	id := uuid.New()
+	f.duenos[id] = usuario
+	return id
+}
+
+func (f *fotosFalsas) Asociar(_ context.Context, usuario, recetaID uuid.UUID, ids []uuid.UUID) ([]uuid.UUID, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var invalidos []uuid.UUID
+	for _, id := range ids {
+		r, usada := f.receta[id]
+		if f.duenos[id] != usuario || (usada && r != recetaID) {
+			invalidos = append(invalidos, id)
+		}
+	}
+	if len(invalidos) > 0 {
+		return invalidos, nil
+	}
+	for id, r := range f.receta {
+		if r == recetaID {
+			delete(f.receta, id)
+		}
+	}
+	for _, id := range ids {
+		f.receta[id] = recetaID
+	}
+	return nil, nil
+}
+
 type entorno struct {
 	pool    *pgxpool.Pool
 	svc     *recetas.Servicio
 	autores *autores
+	fotos   *fotosFalsas
 }
 
 func nuevoEntorno(t *testing.T) *entorno {
@@ -64,7 +105,8 @@ func nuevoEntorno(t *testing.T) *entorno {
 	pool := testdb.Pool(t)
 	a := &autores{}
 	r := &reloj{t: time.Now().UTC().Truncate(time.Second)}
-	return &entorno{pool: pool, svc: recetas.NuevoServicio(postgres.NuevoRepositorio(pool), a, r.ahora), autores: a}
+	f := &fotosFalsas{duenos: map[uuid.UUID]uuid.UUID{}, receta: map[uuid.UUID]uuid.UUID{}}
+	return &entorno{pool: pool, svc: recetas.NuevoServicio(postgres.NuevoRepositorio(pool), a, f, r.ahora), autores: a, fotos: f}
 }
 
 // usuario crea una fila en usuarios (los tests de recetas no pasan por el registro).

@@ -126,10 +126,13 @@ coleccion_recetas (
 )
 
 media (
-  id uuid PK, usuario_id uuid, receta_id uuid NULL,  -- NULL = subida pero todavía no asociada
-  clave_original text, clave_miniatura text, clave_pantalla text,
-  ancho int, alto int, bytes int, creado_en timestamptz
+  id uuid PK, usuario_id uuid → usuarios, receta_id uuid NULL → recetas,  -- NULL = sin receta (todavía o quitada)
+  clave_miniatura text, clave_pantalla text,   -- sin clave_original: el original no se guarda (§13.17)
+  ancho int, alto int, bytes int,              -- ancho/alto del original ya orientado
+  creado_en timestamptz,
+  asociado_en timestamptz NULL                 -- último cambio de receta_id (para las 24 h de la limpieza)
 )
+-- índices: (receta_id) WHERE receta_id IS NOT NULL; (coalesce(asociado_en, creado_en)) WHERE receta_id IS NULL
 ```
 
 `unir_palabras(text[])` = `array_to_string(a, ' ')` declarada `IMMUTABLE`:
@@ -374,17 +377,44 @@ LIMIT 20 OFFSET $3;
 
 ## 8. Media (fotos)
 
-- `POST /media` (multipart, 1 archivo, máx 10 MB, JPEG/PNG/WebP/HEIC si se puede
-  decodificar). Se valida por contenido, no por extensión. Se generan
-  **miniatura** (lado mayor 320 px) y **pantalla** (lado mayor 1280 px) en JPEG
-  calidad 82, sin metadatos EXIF (privacidad: borra GPS). Devuelve `mediaId`.
-- La receta referencia `mediaId` en `fotos[]` (R9, nunca rutas).
-- `GET /media/{id}/{miniatura|pantalla}` → el backend verifica que quien pide
-  pueda ver la receta asociada y sirve el archivo con `Cache-Control: private`.
-  (Con S3 más adelante: URL firmada de corta duración.)
-- Interfaz `Almacen` con implementación de disco (`./data/media`) en dev.
-- Media sin receta asociada por más de 24 h se borra (tarea periódica en el
-  mismo proceso, cada hora).
+- `POST /media` (multipart, campo `archivo`, máx 10 MB, **JPEG, PNG o WebP**; HEIC no,
+  §13.17). Antes de leer el cuerpo se verifican la sesión (401) y el límite de 60
+  subidas por hora por usuario (429): un rechazo no cuesta recibir 10 MB.
+- **Validación por contenido** (`media/dominio.go`, puro): la firma de los primeros
+  bytes decide el formato; la extensión y el Content-Type del cliente no se miran.
+  `DecodeConfig` lee las dimensiones sin decodificar: más de 50 MP o un lado de más de
+  12000 → `422 imagen_muy_grande`; si no decodifica → `422 imagen_invalida`.
+- **Orientación y EXIF**: `imaging.Decode(…, AutoOrientation)` aplica el tag
+  Orientation a los píxeles; después se recodifica con `image/jpeg`, que no escribe
+  metadatos: EXIF y GPS desaparecen. La transparencia se aplana sobre blanco.
+  Se generan **pantalla** (lado mayor 1280, desde el original) y **miniatura** (320,
+  desde pantalla), sin agrandar, JPEG calidad 82. El original no se guarda (§13.17).
+- **Memoria**: semáforo ponderado (`x/sync/semaphore`) con presupuesto
+  `MEDIA_MEMORIA_MB` (512 por defecto). Cada foto reserva `ancho × alto ×
+  BytesPorPixel` (10: conviven varias copias). El pico real de una foto de
+  4000×3000 con Orientation=6 es ~90 MB < 114 MB reservados (test que lo mide). Una
+  foto que no entra en el presupuesto entero → `422 imagen_muy_grande`; si no hay
+  lugar, espera respetando el contexto.
+- **Plazos**: `POST /media` queda fuera del timeout global de 10 s y del límite de 1 MB:
+  2 min para recibir el cuerpo (`ResponseController.SetReadDeadline`), 30 s para
+  procesar y guardar, y su propio `MaxBytesReader` de 10 MB + 64 KB.
+- La receta referencia `mediaId` en `fotos[]` (R9, nunca rutas). Al guardar, en la
+  misma transacción, cada `mediaId` tiene que ser del autor y estar libre o ya en
+  esa receta (si no, `422 foto_invalida` en `fotos[i].mediaId`); las que se quitaron
+  quedan sin receta (`asociado_en = now()`).
+- `GET /media/{id}/{miniatura|pantalla}`: sin receta, solo la ve quien la subió;
+  con receta, quien puede ver la receta (propia o pública, no borrada). Si no → 404,
+  igual que si no existiera. `Cache-Control: private, no-cache` + `ETag` + `Vary: Cookie`:
+  el navegador revalida siempre y la visibilidad se verifica **antes** del 304, así que
+  pasar a privada corta el acceso enseguida. (Con S3 más adelante: URL firmada de corta duración.)
+- Interfaz `Almacen` con implementación de disco sobre `os.Root` (`MEDIA_DIR`,
+  `./data/media` en dev): ninguna clave sale del directorio; escritura atómica
+  (temporal + rename). Claves `xx/<id>-<tamano>.jpg` (xx = últimos 2 caracteres del id).
+- **Limpieza**: tarea en el mismo proceso al arrancar y cada hora. Borra hasta 500 por
+  pasada con `receta_id IS NULL` y `coalesce(asociado_en, creado_en)` de más de 24 h.
+  Primero la fila (solo si sigue sin receta, por si se asoció entre que se listó y
+  ahora) y después los archivos; si falla un archivo queda en disco sin fila (no se
+  puede servir).
 
 ## 9. Borrado de cuenta (soft delete)
 
@@ -427,7 +457,7 @@ Prefijo `/api/v1`. Autenticación por cookie salvo donde se indica "público".
 | `GET /buscar/recetas?q=&pagina=` (público) · `GET /buscar/usuarios?q=` (público) | Búsqueda |
 | `GET /mis/colecciones` · `POST /colecciones` · `GET/PUT/DELETE /colecciones/{id}` | Colecciones |
 | `POST /colecciones/{id}/recetas` · `DELETE /colecciones/{id}/recetas/{recetaId}` · `PUT /colecciones/{id}/orden` | Contenido |
-| `POST /media` · `GET /media/{id}/{tamano}` | Fotos |
+| `POST /media` · `GET /media/{id}/{tamano}` | Fotos (§8). `ResumenReceta.portada` = `mediaId` de la primera |
 | `GET /salud` | Healthcheck |
 
 Las escrituras de recetas y colecciones mandan `version`; respuesta `409` si no coincide.
@@ -480,6 +510,10 @@ Editor:
 - 409 `receta_en_uso` al borrar o al pasar a privada: diálogo con la lista y "Borrar igual" /
   "Hacerla privada igual" (reenvía con `?confirmar=true`).
 - Tags tipo "chips" con sugerencias de `/mis/tags`.
+- Fotos: se suben al elegirlas (`POST /media`, una por archivo) y aparecen en miniatura con
+  "Portada" en la primera; subir / bajar, quitar y descripción. "Guardar" espera a que
+  terminen. Errores por archivo según `codigo`. Hasta 10. En el detalle, galería (pantalla
+  + miniaturas); en "Mis recetas", la portada en miniatura con alto fijo (no salta).
 - Si `PUT` devuelve `409 conflicto_version`: avisar y ofrecer **recargar** (se pierden
   los cambios locales) o **guardar igual** (reenvía con `detalle.versionActual` y pisa
   la otra versión por decisión explícita). Sin merge automático.
@@ -520,6 +554,14 @@ Editor:
     `PUT /recetas/{id}/visibilidad` sin `?confirmar=true` → `409 receta_en_uso` con el mismo
     detalle que R7. Las recetas propias no cuentan (el dueño la sigue viendo). Agregado
     acordado en la Fase 3.
+17. **Fotos: sin HEIC y sin original.** El servidor acepta JPEG, PNG y WebP; HEIC →
+    `415 formato_no_soportado` (no hay decodificador en Go puro sin cgo salvo uno en
+    wasm con libde265, LGPL). El `<input>` declara `accept="image/jpeg,image/png,image/webp"`
+    y Safari en iOS convierte a JPEG. No se guarda el original (trae EXIF/GPS y nunca se
+    sirve): solo miniatura y pantalla; sale `clave_original`. Decisiones confirmadas.
+18. **Memoria por píxeles**: presupuesto `MEDIA_MEMORIA_MB` con peso `ancho × alto × 10`
+    en lugar de un límite por cantidad de procesos (acordado en la Fase 4).
+19. **Sesión y límite antes del cuerpo** en `POST /media` (acordado en la Fase 4).
 
 ## 14. Pendientes / a decidir más adelante
 
@@ -527,8 +569,6 @@ Editor:
 - Recuperación de contraseña (en el MVP no hay). Opciones para después: códigos de recuperación o email opcional.
 - Moderación / denuncias de recetas públicas.
 - Redis (sesiones, rate limit) y S3 cuando haya más de una instancia.
-- Timeout de 10 s por solicitud (Fase 0) es global: revisar en la Fase 4 si alcanza
-  para `POST /media` (hasta 10 MB + redimensionado) o si `/media` necesita uno propio.
 - App móvil: la API ya es independiente del front; el escalado está documentado para replicarlo.
 - **Fase 1 — decisiones tomadas sobre dudas del doc** (revisar si algo cambia):
   - "Rate limit por IP y por nick" en el registro: el nick todavía no existe, así que el registro limita solo por IP.
@@ -588,3 +628,14 @@ Editor:
   - `EXPLAIN ANALYZE` del conteo de R7 con un caldo que usan 5000 de ~42k recetas: Seq Scan
     sobre `recetas` + Hash Join (5,8 ms), porque son el 12 % de la tabla. Con más volumen el
     planner pasa a nested loop por PK; revisar con `make seed` en la Fase 5.
+- **Fase 4 — decisiones tomadas sobre dudas del doc** (revisar si algo cambia):
+  - `asociado_en` (no estaba en §3): sin él, una foto quitada de una receta vieja se borraría en
+    la próxima pasada de la limpieza (su `creado_en` es viejo). Las 24 h cuentan desde que quedó sin receta.
+  - La media de recetas borradas (soft delete) no se limpia: queda asociada y da 404 (la receta
+    no se ve). Liberarla perdería la foto si un día se restaura; revisar en la Fase 7 (borrado de cuenta).
+  - imaging solo lee la orientación EXIF de JPEG: un PNG/WebP con orientación (raro) se muestra como viene.
+  - No se redimensiona en el navegador antes de subir (ahorraría datos móviles): para después.
+  - Un `tamano` desconocido en `GET /media/{id}/{tamano}` da 404 (el código generado no valida el enum).
+  - El orden de la limpieza es fila → archivos (el plan decía archivos → fila): así una foto que
+    se asocia mientras corre la limpieza no queda sin archivos.
+  - `ResumenReceta.portada` sale de `fotos->0->>'mediaId'` en la misma query del listado (sin join).

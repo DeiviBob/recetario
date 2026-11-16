@@ -11,6 +11,19 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type Medium struct {
+	ID             uuid.UUID
+	UsuarioID      uuid.UUID
+	RecetaID       pgtype.UUID
+	ClaveMiniatura string
+	ClavePantalla  string
+	Ancho          int32
+	Alto           int32
+	Bytes          int32
+	CreadoEn       time.Time
+	AsociadoEn     pgtype.Timestamptz
+}
+
 type Receta struct {
 	ID                   uuid.UUID
 	UsuarioID            uuid.UUID

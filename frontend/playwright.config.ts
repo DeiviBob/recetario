@@ -1,3 +1,6 @@
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 import { defineConfig, devices } from "@playwright/test";
 
 // Los e2e corren contra el backend real, en una base aparte (recetario_e2e) para
@@ -12,6 +15,8 @@ import { defineConfig, devices } from "@playwright/test";
 const PUERTO_API = 8081;
 const PUERTO_WEB = 5174;
 const BASE_E2E = "postgres://recetario:recetario@localhost:5432/recetario_e2e?sslmode=disable";
+// Las fotos de los e2e van a un directorio temporal (la base se recrea en cada corrida).
+const MEDIA_E2E = join(tmpdir(), "recetario-media-e2e");
 
 export default defineConfig({
   testDir: "./e2e",
@@ -38,6 +43,7 @@ export default defineConfig({
         ORIGENES_PERMITIDOS: `http://localhost:${String(PUERTO_WEB)}`,
         ENTORNO: "dev",
         LIMITES_DESACTIVADOS: "1",
+        MEDIA_DIR: MEDIA_E2E,
         LOG_NIVEL: "warn",
       },
     },

@@ -2,6 +2,7 @@ import { Link } from "react-router";
 
 import { mostrarTag } from "../../shared/reglas/tags";
 import { claseBotonPrimario, claseBotonSecundario } from "../../shared/ui/estilos";
+import { urlMedia } from "../../shared/ui/urlMedia";
 import { useMisRecetas } from "./api";
 import { Cargando } from "./Estados";
 import { mensajeDeError } from "./mensajes";
@@ -44,7 +45,14 @@ export function PaginaMisRecetas() {
           {recetas.map((r) => (
             <li key={r.id}>
               <Link to={`/recetas/${r.id}`}
-                className="block space-y-2 rounded-md border border-stone-200 bg-white p-4 hover:border-orange-400">
+                className="block space-y-2 overflow-hidden rounded-md border border-stone-200 bg-white p-4 hover:border-orange-400">
+                {/* Alto fijo con o sin portada: las tarjetas no saltan al cargar la imagen. */}
+                <div className="-mx-4 -mt-4 mb-2 aspect-[4/3] bg-stone-100">
+                  {r.portada && (
+                    <img src={urlMedia(r.portada, "miniatura")} alt="" loading="lazy" data-testid="portada"
+                      className="h-full w-full object-cover" />
+                  )}
+                </div>
                 <div className="flex items-start justify-between gap-2">
                   <h2 className="font-semibold">{r.nombre}</h2>
                   <EtiquetaVisibilidad visibilidad={r.visibilidad} />

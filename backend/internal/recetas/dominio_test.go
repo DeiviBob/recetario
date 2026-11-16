@@ -91,6 +91,10 @@ func codigos(t *testing.T, err error) map[string]string {
 
 func TestPrepararContenido_Errores(t *testing.T) {
 	id := uuid.MustParse("0193f0a2-7c1e-7b3a-9d2f-1a2b3c4d5e6f")
+	fotos := []Foto{{MediaID: uuid.Nil}} // sin mediaId, y una de más
+	for range FotosMax {
+		fotos = append(fotos, Foto{MediaID: uuid.New()})
+	}
 	entrada := Contenido{
 		Nombre:        "   ",
 		PorcionesBase: 0,
@@ -100,7 +104,7 @@ func TestPrepararContenido_Errores(t *testing.T) {
 		},
 		Pasos:         []Paso{{Texto: " "}},
 		Observaciones: []Observacion{{Texto: strings.Repeat("o", ObservacionLargoMax+1)}},
-		Fotos:         []Foto{{MediaID: id}},
+		Fotos:         fotos,
 		Tags:          []string{"t0", "t1", "t2", "t3", "t4", "t5", "t6", "t7", "t8", "t9", "t10", "t11", "t12", "t13", "t14", "t15", "t16", "t17", "t18", "t19", "t20"},
 	}
 	_, err := PrepararContenido(entrada, generadorFijo())
@@ -115,7 +119,8 @@ func TestPrepararContenido_Errores(t *testing.T) {
 		"ingredientes[1].unidad":   "muy_largo",
 		"pasos[0].texto":           "texto_vacio",
 		"observaciones[0].texto":   "muy_largo",
-		"fotos":                    "foto_invalida",
+		"fotos":                    "demasiados_elementos",
+		"fotos[0].mediaId":         "foto_invalida",
 		"tags":                     "demasiados_tags",
 	}
 	for campo, codigo := range esperado {
@@ -164,5 +169,51 @@ func TestNombresIngredientes(t *testing.T) {
 	got := NombresIngredientes([]Ingrediente{{Nombre: "Tomate"}, {Nombre: "Ajo"}})
 	if got != "Tomate Ajo" {
 		t.Fatalf("got %q", got)
+	}
+}
+
+func TestPrepararContenido_Fotos(t *testing.T) {
+	m1 := uuid.MustParse("0193f0a2-0000-7000-8000-0000000000f1")
+	m2 := uuid.MustParse("0193f0a2-0000-7000-8000-0000000000f2")
+	fotoID := uuid.MustParse("0193f0a2-0000-7000-8000-0000000000aa")
+	entrada := Contenido{
+		Nombre: "Con fotos", PorcionesBase: 1,
+		Fotos: []Foto{
+			{ID: fotoID, Orden: 7, MediaID: m2, Descripcion: ptr("  Terminada  ")},
+			{MediaID: m1, Descripcion: ptr("   ")},
+		},
+	}
+	c, err := PrepararContenido(entrada, generadorFijo())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Orden por posición (la primera es la portada), ids conservados o nuevos, descripción recortada.
+	if len(c.Fotos) != 2 || c.Fotos[0].MediaID != m2 || c.Fotos[0].Orden != 0 || c.Fotos[1].Orden != 1 {
+		t.Fatalf("fotos = %+v", c.Fotos)
+	}
+	if c.Fotos[0].ID != fotoID || c.Fotos[1].ID == uuid.Nil {
+		t.Fatalf("ids = %v %v", c.Fotos[0].ID, c.Fotos[1].ID)
+	}
+	if c.Fotos[0].Descripcion == nil || *c.Fotos[0].Descripcion != "Terminada" || c.Fotos[1].Descripcion != nil {
+		t.Fatalf("descripciones = %v %v", c.Fotos[0].Descripcion, c.Fotos[1].Descripcion)
+	}
+	if got := MediaIDs(c.Fotos); len(got) != 2 || got[0] != m2 || got[1] != m1 {
+		t.Fatalf("MediaIDs = %v", got)
+	}
+
+	diez := make([]Foto, FotosMax)
+	for i := range diez {
+		diez[i] = Foto{MediaID: uuid.New()}
+	}
+	if _, err := PrepararContenido(Contenido{Nombre: "x", PorcionesBase: 1, Fotos: diez}, generadorFijo()); err != nil {
+		t.Fatalf("%d fotos valen: %v", FotosMax, err)
+	}
+
+	_, err = PrepararContenido(Contenido{Nombre: "x", PorcionesBase: 1, Fotos: []Foto{
+		{MediaID: m1}, {MediaID: m1, Descripcion: ptr(strings.Repeat("d", FotoDescripcionMax+1))},
+	}}, generadorFijo())
+	got := codigos(t, err)
+	if got["fotos[1].mediaId"] != "id_repetido" || got["fotos[1].descripcion"] != "muy_largo" {
+		t.Fatalf("errores = %v", got)
 	}
 }

@@ -36,8 +36,14 @@ export function apiFalsa(propias: Respuestas) {
     const req = entrada instanceof Request ? entrada : new Request(entrada);
     const ruta = new URL(req.url).pathname.replace(/^\/api\/v1/, "");
     const clave = `${req.method} ${ruta}`;
-    const texto = await req.text();
-    llamadas.push({ clave, cuerpo: texto ? (JSON.parse(texto) as unknown) : undefined });
+    // Multipart (POST /media): se guardan los nombres de los archivos (el parser de
+    // multipart de undici falla con los File de jsdom); el resto es JSON.
+    if (req.headers.get("Content-Type")?.startsWith("multipart/form-data")) {
+      llamadas.push({ clave, cuerpo: { archivos: archivosDeMultipart(await req.clone().text()) } });
+    } else {
+      const texto = await req.clone().text();
+      llamadas.push({ clave, cuerpo: texto ? (JSON.parse(texto) as unknown) : undefined });
+    }
     const r = respuestas[clave];
     if (r === undefined) throw new Error(`fetch no esperado: ${clave}`);
     const { status, cuerpo } = typeof r === "function" ? await r(req) : r;
@@ -48,6 +54,11 @@ export function apiFalsa(propias: Respuestas) {
     });
   });
   return llamadas;
+}
+
+/** Nombres de archivo de un cuerpo multipart (`filename="…"` de cada parte). */
+export function archivosDeMultipart(texto: string): string[] {
+  return Array.from(texto.matchAll(/filename="([^"]*)"/g), (m) => m[1] ?? "");
 }
 
 export function problema(status: number, codigo: string, errores?: { campo: string; codigo: string }[]) {

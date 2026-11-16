@@ -126,14 +126,16 @@ describe("borrador ↔ API", () => {
       [
         { campo: "ingredientes[2].cantidad", codigo: "cantidad_invalida" },
         { campo: "tags", codigo: "tag_muy_largo" },
-        { campo: "fotos", codigo: "foto_invalida" },
+        { campo: "fotos", codigo: "demasiados_elementos" },
+        { campo: "referencias", codigo: "demasiadas_referencias" },
       ],
       r.claves,
     );
     expect(e).toEqual({
       [campoDeFila("ingredientes", b.ingredientes[2]?.clave ?? "", "cantidad")]: "cantidad_invalida",
       tags: "tag_muy_largo",
-      general: "foto_invalida",
+      fotos: "demasiados_elementos",
+      general: "demasiadas_referencias",
     });
   });
 });
@@ -164,5 +166,54 @@ describe("reducer", () => {
     const b = borradorDesdeReceta(RECETA);
     expect(estaSucio(b, b)).toBe(false);
     expect(estaSucio(reducerBorrador(b, { tipo: "campo", campo: "nombre", valor: "Otra" }), b)).toBe(true);
+  });
+});
+
+describe("fotos", () => {
+  const M1 = "0193f0a2-0000-7000-8000-0000000000f1";
+  const M2 = "0193f0a2-0000-7000-8000-0000000000f2";
+  const conFotos: Receta = {
+    ...RECETA,
+    fotos: [
+      { id: "fa", orden: 0, mediaId: M1, descripcion: "Terminada" },
+      { id: "fb", orden: 1, mediaId: M2, descripcion: null },
+    ],
+  };
+
+  it("ida y vuelta con la API: conserva ids, orden y descripción", () => {
+    const b = borradorDesdeReceta(conFotos);
+    expect(b.fotos.map((f) => [f.id, f.mediaId, f.descripcion])).toEqual([["fa", M1, "Terminada"], ["fb", M2, ""]]);
+    const r = entradaDesdeBorrador(b);
+    if (!r.ok) throw new Error("tendría que ser válido");
+    expect(r.entrada.fotos).toEqual([
+      { id: "fa", mediaId: M1, descripcion: "Terminada" },
+      { id: "fb", mediaId: M2, descripcion: null },
+    ]);
+  });
+
+  it("agregar, mover (cambia la portada) y quitar", () => {
+    let b = reducerBorrador(borradorVacio(), { tipo: "agregarFoto", mediaId: M1 });
+    b = reducerBorrador(b, { tipo: "agregarFoto", mediaId: M2 });
+    expect(b.fotos.map((f) => f.mediaId)).toEqual([M1, M2]);
+    const segunda = b.fotos[1]?.clave ?? "";
+    b = reducerBorrador(b, { tipo: "mover", lista: "fotos", clave: segunda, delta: -1 });
+    expect(b.fotos.map((f) => f.mediaId)).toEqual([M2, M1]);
+    b = reducerBorrador(b, { tipo: "descripcionFoto", clave: segunda, descripcion: "  Plato  " });
+    b = reducerBorrador(b, { tipo: "quitar", lista: "fotos", clave: b.fotos[1]?.clave ?? "" });
+    expect(b.fotos).toHaveLength(1);
+    const r = entradaDesdeBorrador({ ...b, nombre: "X" });
+    expect(r.ok && r.entrada.fotos).toEqual([{ mediaId: M2, descripcion: "Plato" }]);
+  });
+
+  it("ubica los errores del 422 en la foto que se mandó", () => {
+    const b = borradorDesdeReceta(conFotos);
+    const r = entradaDesdeBorrador(b);
+    if (!r.ok) throw new Error("tendría que ser válido");
+    const errores = erroresDelServidor(
+      [{ campo: "fotos[1].mediaId", codigo: "foto_invalida" }, { campo: "fotos", codigo: "demasiados_elementos" }],
+      r.claves,
+    );
+    expect(errores[campoDeFila("fotos", b.fotos[1]?.clave ?? "", "mediaId")]).toBe("foto_invalida");
+    expect(errores.fotos).toBe("demasiados_elementos");
   });
 });

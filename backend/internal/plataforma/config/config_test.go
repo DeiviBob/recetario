@@ -51,7 +51,7 @@ func TestOrigenesPermitidos(t *testing.T) {
 	}
 
 	c, err = Cargar(entorno(map[string]string{
-		"DATABASE_URL": "postgres://x", "ENTORNO": "prod",
+		"DATABASE_URL": "postgres://x", "ENTORNO": "prod", "MEDIA_DIR": "/srv/media",
 		"ORIGENES_PERMITIDOS": "https://recetario.app/, https://www.recetario.app",
 	}))
 	if err != nil {
@@ -83,5 +83,29 @@ func TestLimitesDesactivadosSoloEnDev(t *testing.T) {
 	}))
 	if !errors.Is(err, ErrValorInvalido) {
 		t.Fatalf("en prod debe fallar: %v", err)
+	}
+}
+
+func TestMedia(t *testing.T) {
+	c, err := Cargar(entorno(map[string]string{"DATABASE_URL": "postgres://x"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.MediaDir != MediaDirDev || c.MediaMemoriaBytes != 512<<20 {
+		t.Errorf("defaults de media: %q %d", c.MediaDir, c.MediaMemoriaBytes)
+	}
+	c, err = Cargar(entorno(map[string]string{"DATABASE_URL": "postgres://x", "MEDIA_DIR": "/srv/media", "MEDIA_MEMORIA_MB": "64"}))
+	if err != nil || c.MediaDir != "/srv/media" || c.MediaMemoriaBytes != 64<<20 {
+		t.Fatalf("valores: %+v %v", c, err)
+	}
+	for _, v := range []string{"0", "-1", "mucho", "1.5"} {
+		if _, err := Cargar(entorno(map[string]string{"DATABASE_URL": "postgres://x", "MEDIA_MEMORIA_MB": v})); !errors.Is(err, ErrValorInvalido) {
+			t.Errorf("MEDIA_MEMORIA_MB=%q: %v", v, err)
+		}
+	}
+	// En prod MEDIA_DIR es obligatoria (no se adivina dónde guardar fotos).
+	_, err = Cargar(entorno(map[string]string{"DATABASE_URL": "postgres://x", "ENTORNO": "prod", "ORIGENES_PERMITIDOS": "https://a.b"}))
+	if !errors.Is(err, ErrFaltaVariable) {
+		t.Fatalf("prod sin MEDIA_DIR: %v", err)
 	}
 }
