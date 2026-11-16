@@ -43,10 +43,40 @@ type Repositorio interface {
 	ListarDeUsuario(ctx context.Context, usuarioID uuid.UUID, antesDe Cursor, limite int) ([]Resumen, error)
 	// TagsDeUsuario devuelve los tags que usó el usuario que empiezan con prefijo (sin tildes), los más usados primero.
 	TagsDeUsuario(ctx context.Context, usuarioID uuid.UUID, prefijo string, limite int) ([]string, error)
+
+	// ReemplazarReferencias reescribe receta_referencias de la receta (derivado, CLAUDE.md regla 6).
+	ReemplazarReferencias(ctx context.Context, recetaID uuid.UUID, ids []uuid.UUID) error
+	// ReferenciasGuardadas son los ids que la receta usaba en su último guardado.
+	ReferenciasGuardadas(ctx context.Context, recetaID uuid.UUID) ([]uuid.UUID, error)
+	// VisiblesPara devuelve id → nombre de las recetas de ids que viewer puede ver
+	// (propias o públicas, no borradas). Sin sesión, viewer = uuid.Nil.
+	VisiblesPara(ctx context.Context, viewer uuid.UUID, ids []uuid.UUID) (map[uuid.UUID]string, error)
+	// CicloDesde devuelve el camino más corto que vuelve a la receta (R6), o nil.
+	CicloDesde(ctx context.Context, recetaID uuid.UUID) ([]uuid.UUID, error)
+	// UsadaEn lista las recetas que viewer puede ver que usan referenciada, con id
+	// menor que antesDe, de la más nueva a la más vieja.
+	UsadaEn(ctx context.Context, referenciada, viewer, antesDe uuid.UUID, limite int) ([]RecetaDe, error)
+	// ContarUsadaEn cuenta las recetas no borradas que usan referenciada (sin las de
+	// excluirUsuario; uuid.Nil = no excluye), separadas en visibles y ocultas para viewer.
+	ContarUsadaEn(ctx context.Context, referenciada, viewer, excluirUsuario uuid.UUID) (visibles, ocultas int, err error)
+	// UsadaEnVisibles son las primeras de ContarUsadaEn que viewer puede ver.
+	UsadaEnVisibles(ctx context.Context, referenciada, viewer, excluirUsuario uuid.UUID, limite int) ([]ResumenRef, error)
+	// Referenciables busca por nombre (patrón LIKE ya escapado) recetas que usuario
+	// puede referenciar: solo las propias, o también las públicas.
+	Referenciables(ctx context.Context, usuario uuid.UUID, patron string, excluir uuid.UUID, conPublicas bool, limite int) ([]RecetaDe, error)
+}
+
+// RecetaDe es una receta en una lista corta con su dueño (para mostrar el autor).
+type RecetaDe struct {
+	ID        uuid.UUID
+	Nombre    string
+	UsuarioID uuid.UUID
 }
 
 // Autores da el nick visible del autor de una receta (lo implementa el módulo
 // usuarios; un autor eliminado se ve como "anonimo").
 type Autores interface {
 	NickDe(ctx context.Context, usuarioID uuid.UUID) (string, error)
+	// NicksDe es NickDe para varios en una sola consulta.
+	NicksDe(ctx context.Context, usuarioIDs []uuid.UUID) (map[uuid.UUID]string, error)
 }

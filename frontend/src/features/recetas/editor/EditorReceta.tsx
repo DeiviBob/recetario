@@ -29,10 +29,12 @@ interface Props {
   guardar: (entrada: RecetaEntrada, version: number | undefined) => Promise<Receta>;
   /** Al editar: vuelve a leer la receta del servidor y reinicia el editor. */
   onRecargar?: () => Promise<void>;
+  /** Al editar: la receta no se sugiere a sí misma al escribir `[[` (R5). */
+  recetaId?: string;
   volverA: string;
 }
 
-export function EditorReceta({ titulo, inicial, version, guardar, onRecargar, volverA }: Props) {
+export function EditorReceta({ titulo, inicial, version, guardar, onRecargar, recetaId, volverA }: Props) {
   const id = useId();
   const navegar = useNavigate();
   // Lo cargado al montar: contra eso se decide si hay cambios sin guardar.
@@ -56,7 +58,8 @@ export function EditorReceta({ titulo, inicial, version, guardar, onRecargar, vo
     try {
       const receta = await guardar(r.entrada, versionAUsar);
       permitirSalida();
-      void navegar(`/recetas/${receta.id}`);
+      // Los avisos (R6: ciclo) no se guardan: el detalle los muestra una vez.
+      void navegar(`/recetas/${receta.id}`, receta.avisos.length > 0 ? { state: { avisos: receta.avisos } } : undefined);
     } catch (err) {
       if (err instanceof ErrorDeApi && err.codigo === "conflicto_version") {
         const actual = err.detalle.versionActual;
@@ -108,10 +111,10 @@ export function EditorReceta({ titulo, inicial, version, guardar, onRecargar, vo
           </div>
         </div>
 
-        <ListaIngredientes filas={borrador.ingredientes} errores={errores} dispatch={dispatch} />
+        <ListaIngredientes filas={borrador.ingredientes} errores={errores} dispatch={dispatch} recetaId={recetaId} />
         <ListaTextos lista="pasos" titulo="Pasos" singular="paso" textoAgregar="Agregar paso"
-          filas={borrador.pasos} errores={errores} dispatch={dispatch} />
-        <ListaTextos lista="observaciones" titulo="Observaciones" singular="observación"
+          filas={borrador.pasos} errores={errores} dispatch={dispatch} recetaId={recetaId} />
+        <ListaTextos lista="observaciones" titulo="Observaciones" singular="observación" recetaId={recetaId}
           textoAgregar="Agregar observación" filas={borrador.observaciones} errores={errores} dispatch={dispatch} />
         <CampoTags tags={borrador.tags} pendiente={borrador.tagPendiente} error={errores.tags} dispatch={dispatch} />
 

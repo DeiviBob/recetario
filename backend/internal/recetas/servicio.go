@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 
@@ -18,6 +19,11 @@ const (
 	LimitePorDefecto = 20
 	LimiteMax        = 50
 	TagsSugeridosMax = 10
+	// ReferenciablesMax es cuántas recetas sugiere el autocompletado de [[.
+	ReferenciablesMax = 10
+	// ReferenciablesConPublicas es el largo de q desde el que se buscan también las
+	// públicas (el índice trigram necesita al menos 3 caracteres).
+	ReferenciablesConPublicas = 3
 )
 
 // ErrLimiteInvalido indica que el tamaño de página pedido está fuera de 1..LimiteMax.
@@ -37,6 +43,33 @@ type Detalle struct {
 	AutorNick         string
 	PorcionesElegidas int
 	Escalados         []IngredienteEscalado
+	// Referencias son los ids que usa, en orden de aparición (spec §1, derivado).
+	Referencias []uuid.UUID
+	// ReferenciasResueltas según quien mira (R8).
+	ReferenciasResueltas map[uuid.UUID]ReferenciaResuelta
+	// Avisos solo al guardar (R6).
+	Avisos []Aviso
+}
+
+// RecetaQueUsa es una receta de "Usada en" con el nick de su autor.
+type RecetaQueUsa struct {
+	ID        uuid.UUID
+	Nombre    string
+	AutorNick string
+}
+
+// PaginaUsadaEn es una página de "Usada en". SiguienteCursor vacío = no hay más.
+type PaginaUsadaEn struct {
+	Recetas         []RecetaQueUsa
+	SiguienteCursor string
+}
+
+// Referenciable es una sugerencia del autocompletado de [[.
+type Referenciable struct {
+	ID        uuid.UUID
+	Nombre    string
+	AutorNick string
+	EsMia     bool
 }
 
 // Pagina de "mis recetas". SiguienteCursor vacío = no hay más.
@@ -71,14 +104,83 @@ func (s *Servicio) Crear(ctx context.Context, usuario uuid.UUID, autenticado boo
 	if err != nil {
 		return Detalle{}, err
 	}
-	id, err := ids.Nuevo()
+	var d Detalle
+	err = s.repo.EnTx(ctx, func(ctx context.Context) error {
+		// Al crear no hay id propio todavía (R5 no puede pasar) ni referencias previas.
+		refs, err := s.validarReferencias(ctx, usuario, uuid.Nil, listo, nil)
+		if err != nil {
+			return err
+		}
+		id, err := ids.Nuevo()
+		if err != nil {
+			return err
+		}
+		if err := s.repo.Crear(ctx, id, usuario, listo, s.ahora()); err != nil {
+			return err
+		}
+		d, err = s.guardarDerivados(ctx, usuario, id, refs)
+		return err
+	})
+	return d, err
+}
+
+// validarReferencias aplica R4 y R5 al contenido ya preparado: no se referencia a sí
+// misma, no pasa el tope y cada id **nuevo** (que no estaba en previas) es una receta
+// que el autor puede ver. Las que ya estaban y dejaron de ser visibles se aceptan:
+// se muestran como "no disponible" (ARQUITECTURA §13.14). Devuelve los ids a guardar.
+func (s *Servicio) validarReferencias(ctx context.Context, autor, propia uuid.UUID, c Contenido, previas []uuid.UUID) ([]uuid.UUID, error) {
+	refs := ReferenciasDe(c)
+	if err := ValidarReferencias(refs, propia); err != nil {
+		return nil, err
+	}
+	var nuevas []uuid.UUID
+	for _, r := range refs {
+		if !contiene(previas, r.ID) {
+			nuevas = append(nuevas, r.ID)
+		}
+	}
+	visibles, err := s.repo.VisiblesPara(ctx, autor, nuevas)
+	if err != nil {
+		return nil, err
+	}
+	var v ErrorValidacion
+	for _, r := range refs {
+		if _, ok := visibles[r.ID]; !ok && !contiene(previas, r.ID) {
+			v.agregarRef(r.Campo, ErrReferenciaInvalida, r.ID)
+		}
+	}
+	if len(v.Campos) > 0 {
+		return nil, &v
+	}
+	return IDsDe(refs), nil
+}
+
+// guardarDerivados reescribe receta_referencias, busca ciclos (R6) y devuelve la
+// receta guardada con sus avisos. Corre en la transacción del guardado.
+func (s *Servicio) guardarDerivados(ctx context.Context, autor, id uuid.UUID, refs []uuid.UUID) (Detalle, error) {
+	if err := s.repo.ReemplazarReferencias(ctx, id, refs); err != nil {
+		return Detalle{}, err
+	}
+	avisos := []Aviso{}
+	if len(refs) > 0 {
+		ruta, err := s.repo.CicloDesde(ctx, id)
+		if err != nil {
+			return Detalle{}, err
+		}
+		if len(ruta) > 0 {
+			visibles, err := s.repo.VisiblesPara(ctx, autor, ruta)
+			if err != nil {
+				return Detalle{}, err
+			}
+			avisos = append(avisos, AvisoDeCiclo(ruta, visibles))
+		}
+	}
+	d, err := s.Obtener(ctx, autor, true, id, nil)
 	if err != nil {
 		return Detalle{}, err
 	}
-	if err := s.repo.Crear(ctx, id, usuario, listo, s.ahora()); err != nil {
-		return Detalle{}, err
-	}
-	return s.Obtener(ctx, usuario, true, id, nil)
+	d.Avisos = avisos
+	return d, nil
 }
 
 // Obtener lee una receta. Si quien mira no puede verla → ErrNoEncontrada (404, no 403:
@@ -95,10 +197,19 @@ func (s *Servicio) Obtener(ctx context.Context, usuario uuid.UUID, autenticado b
 	if porciones != nil {
 		elegidas = *porciones
 	}
-	return s.detalle(ctx, r, elegidas)
+	return s.detalle(ctx, r, elegidas, viewerDe(usuario, autenticado))
 }
 
-func (s *Servicio) detalle(ctx context.Context, r Receta, elegidas int) (Detalle, error) {
+// viewerDe es el usuario para los filtros de visibilidad: sin sesión, uuid.Nil
+// (no hay recetas de ese usuario, así que solo ve las públicas).
+func viewerDe(usuario uuid.UUID, autenticado bool) uuid.UUID {
+	if !autenticado {
+		return uuid.Nil
+	}
+	return usuario
+}
+
+func (s *Servicio) detalle(ctx context.Context, r Receta, elegidas int, viewer uuid.UUID) (Detalle, error) {
 	escalados := make([]IngredienteEscalado, len(r.Ingredientes))
 	for i, ing := range r.Ingredientes {
 		texto, err := CantidadMostrada(ing.Cantidad, ing.Unidad, r.PorcionesBase, elegidas)
@@ -122,7 +233,20 @@ func (s *Servicio) detalle(ctx context.Context, r Receta, elegidas int) (Detalle
 	if err != nil {
 		return Detalle{}, fmt.Errorf("autor de la receta: %w", err)
 	}
-	return Detalle{Receta: r, AutorNick: nick, PorcionesElegidas: elegidas, Escalados: escalados}, nil
+	refs := IDsDe(ReferenciasDe(r.Contenido))
+	visibles, err := s.repo.VisiblesPara(ctx, viewer, refs)
+	if err != nil {
+		return Detalle{}, err
+	}
+	resueltas := make(map[uuid.UUID]ReferenciaResuelta, len(refs))
+	for _, id := range refs {
+		nombre, ok := visibles[id]
+		resueltas[id] = ReferenciaResuelta{Disponible: ok, Nombre: nombre}
+	}
+	return Detalle{
+		Receta: r, AutorNick: nick, PorcionesElegidas: elegidas, Escalados: escalados,
+		Referencias: refs, ReferenciasResueltas: resueltas, Avisos: []Aviso{},
+	}, nil
 }
 
 // propia lee la receta y verifica que el usuario sea el dueño (R12): si no la
@@ -165,6 +289,14 @@ func (s *Servicio) Actualizar(ctx context.Context, usuario uuid.UUID, autenticad
 		if err != nil {
 			return err
 		}
+		previas, err := s.repo.ReferenciasGuardadas(ctx, id)
+		if err != nil {
+			return err
+		}
+		refs, err := s.validarReferencias(ctx, usuario, id, listo, previas)
+		if err != nil {
+			return err
+		}
 		if r.Version != version {
 			return &ConflictoVersion{VersionActual: r.Version}
 		}
@@ -173,14 +305,35 @@ func (s *Servicio) Actualizar(ctx context.Context, usuario uuid.UUID, autenticad
 		} else if err != nil {
 			return err
 		}
-		d, err = s.Obtener(ctx, usuario, true, id, nil)
+		d, err = s.guardarDerivados(ctx, usuario, id, refs)
 		return err
 	})
 	return d, err
 }
 
+// enUso devuelve *RecetaEnUso si recetas no borradas usan id (sin contar las de
+// excluirUsuario; uuid.Nil = todas), o nil. dueño es quien ve la lista.
+func (s *Servicio) enUso(ctx context.Context, id, dueno, excluirUsuario uuid.UUID) error {
+	visibles, ocultas, err := s.repo.ContarUsadaEn(ctx, id, dueno, excluirUsuario)
+	if err != nil {
+		return err
+	}
+	if visibles+ocultas == 0 {
+		return nil
+	}
+	lista, err := s.repo.UsadaEnVisibles(ctx, id, dueno, excluirUsuario, UsadaEnMax)
+	if err != nil {
+		return err
+	}
+	return &RecetaEnUso{UsadaEn: lista, Visibles: visibles, Ocultas: ocultas}
+}
+
 // CambiarVisibilidad pasa una receta propia a privada o pública. También usa version (R13).
-func (s *Servicio) CambiarVisibilidad(ctx context.Context, usuario uuid.UUID, autenticado bool, id uuid.UUID, version int, v Visibilidad) (Detalle, error) {
+//
+// Al pasar de pública a privada, si la usan recetas de otras personas (que dejarían
+// de verla) y no viene confirmar → *RecetaEnUso (ARQUITECTURA §13.16). Las propias no
+// cuentan: el dueño la sigue viendo.
+func (s *Servicio) CambiarVisibilidad(ctx context.Context, usuario uuid.UUID, autenticado bool, id uuid.UUID, version int, v Visibilidad, confirmar bool) (Detalle, error) {
 	var d Detalle
 	err := s.repo.EnTx(ctx, func(ctx context.Context) error {
 		r, err := s.propia(ctx, usuario, autenticado, id)
@@ -193,6 +346,11 @@ func (s *Servicio) CambiarVisibilidad(ctx context.Context, usuario uuid.UUID, au
 		if r.Version != version {
 			return &ConflictoVersion{VersionActual: r.Version}
 		}
+		if r.Visibilidad == Publica && v == Privada && !confirmar {
+			if err := s.enUso(ctx, id, usuario, usuario); err != nil {
+				return err
+			}
+		}
 		if _, err := s.repo.CambiarVisibilidad(ctx, id, version, v, s.ahora()); errors.Is(err, ErrNoEncontrada) {
 			return s.conflicto(ctx, id)
 		} else if err != nil {
@@ -204,14 +362,130 @@ func (s *Servicio) CambiarVisibilidad(ctx context.Context, usuario uuid.UUID, au
 	return d, err
 }
 
-// Eliminar borra (soft delete) una receta propia. El aviso de "receta en uso" (R7) llega en la Fase 3.
-func (s *Servicio) Eliminar(ctx context.Context, usuario uuid.UUID, autenticado bool, id uuid.UUID) error {
+// Eliminar borra (soft delete) una receta propia. Si otras recetas la usan y no
+// viene confirmar → *RecetaEnUso (R7). Las referencias a ella quedan "no disponible".
+func (s *Servicio) Eliminar(ctx context.Context, usuario uuid.UUID, autenticado bool, id uuid.UUID, confirmar bool) error {
 	return s.repo.EnTx(ctx, func(ctx context.Context) error {
 		if _, err := s.propia(ctx, usuario, autenticado, id); err != nil {
 			return err
 		}
+		if !confirmar {
+			if err := s.enUso(ctx, id, usuario, uuid.Nil); err != nil {
+				return err
+			}
+		}
 		return s.repo.Eliminar(ctx, id, s.ahora())
 	})
+}
+
+// UsadaEn lista las recetas que quien mira puede ver que usan id ("Usada en"), de la
+// más nueva a la más vieja. Si no puede ver la receta → ErrNoEncontrada.
+func (s *Servicio) UsadaEn(ctx context.Context, usuario uuid.UUID, autenticado bool, id uuid.UUID, cursor string, limite int) (PaginaUsadaEn, error) {
+	limite, err := validarLimite(limite)
+	if err != nil {
+		return PaginaUsadaEn{}, err
+	}
+	antesDe := uuid.Max
+	if cursor != "" {
+		if antesDe, err = decodificarCursorID(cursor); err != nil {
+			return PaginaUsadaEn{}, err
+		}
+	}
+	r, err := s.repo.PorID(ctx, id)
+	if err != nil {
+		return PaginaUsadaEn{}, err
+	}
+	if !r.PuedeVer(usuario, autenticado) {
+		return PaginaUsadaEn{}, ErrNoEncontrada
+	}
+	filas, err := s.repo.UsadaEn(ctx, id, viewerDe(usuario, autenticado), antesDe, limite+1)
+	if err != nil {
+		return PaginaUsadaEn{}, err
+	}
+	var p PaginaUsadaEn
+	if len(filas) > limite {
+		filas = filas[:limite]
+		p.SiguienteCursor = codificarCursorID(filas[limite-1].ID)
+	}
+	nicks, err := s.nicksDe(ctx, filas)
+	if err != nil {
+		return PaginaUsadaEn{}, err
+	}
+	p.Recetas = make([]RecetaQueUsa, len(filas))
+	for i, f := range filas {
+		p.Recetas[i] = RecetaQueUsa{ID: f.ID, Nombre: f.Nombre, AutorNick: nicks[f.UsuarioID]}
+	}
+	return p, nil
+}
+
+// Referenciables sugiere recetas para el autocompletado de [[ (provisorio hasta la
+// búsqueda de la Fase 5): por nombre, sin tildes ni mayúsculas. Con q de menos de
+// ReferenciablesConPublicas caracteres, solo las propias.
+func (s *Servicio) Referenciables(ctx context.Context, usuario uuid.UUID, autenticado bool, q string, excluir uuid.UUID) ([]Referenciable, error) {
+	if !autenticado {
+		return nil, ErrNoAutenticado
+	}
+	q = limpiar(q)
+	conPublicas := utf8.RuneCountInString(q) >= ReferenciablesConPublicas
+	filas, err := s.repo.Referenciables(ctx, usuario, EscaparLike(q), excluir, conPublicas, ReferenciablesMax)
+	if err != nil {
+		return nil, err
+	}
+	nicks, err := s.nicksDe(ctx, filas)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Referenciable, len(filas))
+	for i, f := range filas {
+		out[i] = Referenciable{ID: f.ID, Nombre: f.Nombre, AutorNick: nicks[f.UsuarioID], EsMia: f.UsuarioID == usuario}
+	}
+	return out, nil
+}
+
+// nicksDe trae los nicks de los dueños de filas en una sola consulta.
+func (s *Servicio) nicksDe(ctx context.Context, filas []RecetaDe) (map[uuid.UUID]string, error) {
+	var duenos []uuid.UUID
+	for _, f := range filas {
+		if !contiene(duenos, f.UsuarioID) {
+			duenos = append(duenos, f.UsuarioID)
+		}
+	}
+	nicks, err := s.autores.NicksDe(ctx, duenos)
+	if err != nil {
+		return nil, fmt.Errorf("autores: %w", err)
+	}
+	return nicks, nil
+}
+
+// EscaparLike escapa los comodines de LIKE (% _ y la barra) para buscar el texto tal cual.
+func EscaparLike(s string) string {
+	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(s)
+}
+
+func validarLimite(limite int) (int, error) {
+	if limite == 0 {
+		return LimitePorDefecto, nil
+	}
+	if limite < 1 || limite > LimiteMax {
+		return 0, &ErrorValidacion{Campos: []CampoInvalido{{Campo: "limite", Err: ErrLimiteInvalido}}}
+	}
+	return limite, nil
+}
+
+func codificarCursorID(id uuid.UUID) string {
+	return base64.RawURLEncoding.EncodeToString([]byte(id.String()))
+}
+
+func decodificarCursorID(s string) (uuid.UUID, error) {
+	b, err := base64.RawURLEncoding.DecodeString(s)
+	if err != nil {
+		return uuid.Nil, ErrCursorInvalido
+	}
+	id, err := uuid.Parse(string(b))
+	if err != nil {
+		return uuid.Nil, ErrCursorInvalido
+	}
+	return id, nil
 }
 
 // ListarMias devuelve una página de las recetas del usuario, de la más
@@ -220,11 +494,9 @@ func (s *Servicio) ListarMias(ctx context.Context, usuario uuid.UUID, autenticad
 	if !autenticado {
 		return Pagina{}, ErrNoAutenticado
 	}
-	if limite == 0 {
-		limite = LimitePorDefecto
-	}
-	if limite < 1 || limite > LimiteMax {
-		return Pagina{}, &ErrorValidacion{Campos: []CampoInvalido{{Campo: "limite", Err: ErrLimiteInvalido}}}
+	limite, err := validarLimite(limite)
+	if err != nil {
+		return Pagina{}, err
 	}
 	antesDe := primeraPagina
 	if cursor != "" {

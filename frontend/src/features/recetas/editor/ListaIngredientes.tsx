@@ -4,6 +4,7 @@ import { UNIDADES_CONOCIDAS } from "../../../shared/reglas/unidades";
 import { claseBotonSecundario, claseCampo } from "../../../shared/ui/estilos";
 import { campoDeFila, type Accion, type Errores, type FilaIngrediente } from "./borrador";
 import { BotonesFila } from "./BotonesFila";
+import { CampoConReferencias } from "./CampoConReferencias";
 import { ErrorCampo } from "./ErrorCampo";
 
 const OTRA = "__otra";
@@ -12,15 +13,18 @@ interface Props {
   filas: FilaIngrediente[];
   errores: Errores;
   dispatch: Dispatch<Accion>;
+  /** Receta en edición (no se sugiere a sí misma al escribir `[[`). */
+  recetaId?: string | undefined;
 }
 
-export function ListaIngredientes({ filas, errores, dispatch }: Props) {
+export function ListaIngredientes({ filas, errores, dispatch, recetaId }: Props) {
   const id = useId();
   return (
     <fieldset className="space-y-3">
       <legend className="text-lg font-semibold">Ingredientes</legend>
       <p className="text-sm text-stone-500">
-        Cantidad: 2, 1,5, ½ o 1 1/2. Si es "a gusto", dejala vacía y escribilo en la nota.
+        Cantidad: 2, 1,5, ½ o 1 1/2. Si es "a gusto", dejala vacía y escribilo en la nota. En la nota
+        podés usar otra receta escribiendo [[.
       </p>
       <ol className="space-y-3">
         {filas.map((f, i) => {
@@ -66,9 +70,12 @@ export function ListaIngredientes({ filas, errores, dispatch }: Props) {
                     value={f.unidad} className={claseCampo}
                     onChange={(e) => { cambiar({ unidad: e.target.value }); }} />
                 )}
-                <input aria-label={`Nota del ingrediente ${String(n)}`} placeholder="Nota (opcional)"
-                  value={f.nota} className={`${claseCampo} ${f.otra ? "" : "sm:col-span-2"}`}
-                  onChange={(e) => { cambiar({ nota: e.target.value }); }} />
+                <div className={f.otra ? "" : "sm:col-span-2"}>
+                  <CampoConReferencias etiqueta={`Nota del ingrediente ${String(n)}`} placeholder="Nota (opcional)"
+                    valor={f.nota} className={claseCampo} invalido={Boolean(err("nota"))} excluir={recetaId}
+                    describedBy={err("nota") ? idErr("nota") : undefined}
+                    onCambiar={(nota) => { cambiar({ nota }); }} />
+                </div>
               </div>
               <ErrorCampo id={idErr("cantidad")} codigo={err("cantidad")} />
               <ErrorCampo id={idErr("unidad")} codigo={err("unidad")} />

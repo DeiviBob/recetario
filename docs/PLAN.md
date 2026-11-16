@@ -85,17 +85,36 @@ usuario + `HashAggregate`, 0,7 ms.
 
 ## Fase 3 — Referencias entre recetas
 
-- [ ] Parser de `[[id|texto]]` en Go y TS; ambos pasan `testdata/compartido/referencias.json`.
-- [ ] Migración `receta_referencias`; recalcular en cada guardado.
-- [ ] R4, R5, R6 (aviso de ciclo), R7 (`409 receta_en_uso` + `?confirmar=true`), R8.
-- [ ] `referenciasResueltas` en el detalle; `GET /recetas/{id}/usada-en`.
-- [ ] Front: autocompletado al escribir `[[`, enlaces en lectura, "Esta receta usa",
+- [x] Parser de `[[id|texto]]` en Go y TS; ambos pasan `testdata/compartido/referencias.json`.
+- [x] Migración `receta_referencias`; recalcular en cada guardado.
+- [x] R4, R5, R6 (aviso de ciclo), R7 (`409 receta_en_uso` + `?confirmar=true`), R8.
+- [x] `referenciasResueltas` en el detalle; `GET /recetas/{id}/usada-en`.
+- [x] Front: autocompletado al escribir `[[`, enlaces en lectura, "Esta receta usa",
       "Usada en", aviso de ciclo, diálogo de confirmación al borrar.
+- [x] Agregado acordado: pasar a privada una receta que usan recetas de otras personas pide
+      confirmación (`PUT /recetas/{id}/visibilidad?confirmar=true`, mismo `409 receta_en_uso`).
 
 **Aceptación:**
-- Salsa crema → bechamel: la bechamel muestra "Usada en: Salsa crema".
-- Referenciarse a sí misma → 422. A↔B se guarda con aviso.
-- Bechamel pasa a privada (de otro usuario) → en la salsa crema aparece "receta no disponible".
+- [x] Salsa crema → bechamel: la bechamel muestra "Usada en: Salsa crema".
+- [x] Referenciarse a sí misma → 422. A↔B se guarda con aviso.
+- [x] Bechamel pasa a privada (de otro usuario) → en la salsa crema aparece "receta no disponible".
+
+✅ Verificado el 2026-11-16: cada criterio tiene test en el servicio contra Postgres real
+(`recetas/servicio_referencias_test.go`), en HTTP (`recetas/http/referencias_test.go`), en Vitest
+(`features/recetas/referencias.test.tsx`) y en Playwright contra la API real (`e2e/referencias.spec.ts`).
+Parser: Go y TS pasan los 13 casos de `referencias.json` más extras compartidos a mano (uuid nulo,
+recorte igual a `strings.TrimSpace`). `make lint test` en verde.
+Decisiones acordadas: referencias viejas que dejaron de ser visibles se aceptan al volver a guardar;
+"no disponible" conserva el texto del autor sin enlace; pasar a privada también confirma
+(ARQUITECTURA §13.14–16). Dudas resueltas en §14 (Fase 3): tope de 50 referencias, profundidad 10 y
+5000 caminos para ciclos, autocompletado provisorio `GET /recetas/referenciables`.
+`EXPLAIN ANALYZE` (`recetas/postgres/repositorio_test.go`, ~42k recetas, un caldo usado por 5000 y
+2 referencias al azar por receta): usada en → `receta_referencias_referenciada` en orden, sin `Sort`,
+0,2 ms; lista del 409 → mismo índice, 0,1 ms; conteo de R7 → `Bitmap Index Scan` en
+`receta_referencias_referenciada` + Hash Join con Seq Scan de `recetas` (el 12 % de la tabla), 6 ms;
+ciclo → PK de `receta_referencias` y de `recetas` por salto, ~3700 caminos, 5 ms; visibles para →
+PK, 0,01 ms; autocompletado → `recetas_nombre_trgm` (q largo, 3 ms) y `recetas_usuario_actualizada`
+(q corto, 0,01 ms).
 
 ---
 

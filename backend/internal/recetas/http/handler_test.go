@@ -49,6 +49,18 @@ func (a *autores) NickDe(_ context.Context, id uuid.UUID) (string, error) {
 	return "", errors.New("autor desconocido")
 }
 
+func (a *autores) NicksDe(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]string, error) {
+	out := map[uuid.UUID]string{}
+	for _, id := range ids {
+		n, err := a.NickDe(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		out[id] = n
+	}
+	return out, nil
+}
+
 type api struct {
 	t        *testing.T
 	pool     *pgxpool.Pool

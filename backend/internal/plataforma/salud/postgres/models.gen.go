@@ -31,6 +31,11 @@ type Receta struct {
 	EliminadoEn          pgtype.Timestamptz
 }
 
+type RecetaReferencia struct {
+	RecetaID       pgtype.UUID
+	ReferenciadaID pgtype.UUID
+}
+
 type Sesion struct {
 	TokenHash   []byte
 	UsuarioID   pgtype.UUID

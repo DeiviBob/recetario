@@ -72,7 +72,7 @@ func (h *Servidor) ActualizarReceta(ctx context.Context, req ActualizarRecetaReq
 // EliminarReceta borra una receta propia.
 func (h *Servidor) EliminarReceta(ctx context.Context, req EliminarRecetaRequestObject) (EliminarRecetaResponseObject, error) {
 	yo, ok := sesion.UsuarioDe(ctx)
-	if err := h.servicio.Eliminar(ctx, yo, ok, req.Id); err != nil {
+	if err := h.servicio.Eliminar(ctx, yo, ok, req.Id, confirmado(req.Params.Confirmar)); err != nil {
 		return nil, problemaDe(err)
 	}
 	return EliminarReceta204Response{}, nil
@@ -84,7 +84,8 @@ func (h *Servidor) CambiarVisibilidad(ctx context.Context, req CambiarVisibilida
 		return nil, solicitudInvalida()
 	}
 	yo, ok := sesion.UsuarioDe(ctx)
-	d, err := h.servicio.CambiarVisibilidad(ctx, yo, ok, req.Id, req.Body.Version, recetas.Visibilidad(req.Body.Visibilidad))
+	d, err := h.servicio.CambiarVisibilidad(ctx, yo, ok, req.Id, req.Body.Version,
+		recetas.Visibilidad(req.Body.Visibilidad), confirmado(req.Params.Confirmar))
 	if err != nil {
 		return nil, problemaDe(err)
 	}
@@ -135,6 +136,53 @@ func (h *Servidor) ListarMisTags(ctx context.Context, req ListarMisTagsRequestOb
 	return ListarMisTags200JSONResponse(ListaTags{Tags: tags}), nil
 }
 
+// ListarUsadaEn devuelve una página de "Usada en".
+func (h *Servidor) ListarUsadaEn(ctx context.Context, req ListarUsadaEnRequestObject) (ListarUsadaEnResponseObject, error) {
+	cursor, limite := "", 0
+	if req.Params.Cursor != nil {
+		cursor = *req.Params.Cursor
+	}
+	if req.Params.Limite != nil {
+		limite = *req.Params.Limite
+		if limite == 0 {
+			limite = -1 // 0 explícito es inválido (0 interno = por defecto)
+		}
+	}
+	yo, ok := sesion.UsuarioDe(ctx)
+	p, err := h.servicio.UsadaEn(ctx, yo, ok, req.Id, cursor, limite)
+	if err != nil {
+		return nil, problemaDe(err)
+	}
+	out := PaginaUsadaEn{Recetas: make([]RecetaQueUsa, len(p.Recetas))}
+	for i, r := range p.Recetas {
+		out.Recetas[i] = RecetaQueUsa{Id: r.ID, Nombre: r.Nombre, Autor: Autor{Nick: r.AutorNick}}
+	}
+	if p.SiguienteCursor != "" {
+		out.SiguienteCursor = &p.SiguienteCursor
+	}
+	return ListarUsadaEn200JSONResponse(out), nil
+}
+
+// ListarReferenciables sugiere recetas para el autocompletado de [[ (provisorio).
+func (h *Servidor) ListarReferenciables(ctx context.Context, req ListarReferenciablesRequestObject) (ListarReferenciablesResponseObject, error) {
+	q := ""
+	if req.Params.Q != nil {
+		q = *req.Params.Q
+	}
+	yo, ok := sesion.UsuarioDe(ctx)
+	lista, err := h.servicio.Referenciables(ctx, yo, ok, q, idDe(req.Params.Excluir))
+	if err != nil {
+		return nil, problemaDe(err)
+	}
+	out := ListaReferenciables{Recetas: make([]Referenciable, len(lista))}
+	for i, r := range lista {
+		out.Recetas[i] = Referenciable{Id: r.ID, Nombre: r.Nombre, Autor: Autor{Nick: r.AutorNick}, EsMia: r.EsMia}
+	}
+	return ListarReferenciables200JSONResponse(out), nil
+}
+
+func confirmado(p *bool) bool { return p != nil && *p }
+
 func idDe(p *uuid.UUID) uuid.UUID {
 	if p == nil {
 		return uuid.Nil
@@ -173,24 +221,41 @@ func contenidoDe(b RecetaEntrada) recetas.Contenido {
 
 func recetaJSON(d recetas.Detalle) Receta {
 	r := Receta{
-		Id:                d.ID,
-		UsuarioId:         d.UsuarioID,
-		Autor:             Autor{Nick: d.AutorNick},
-		Visibilidad:       Visibilidad(d.Visibilidad),
-		Nombre:            d.Nombre,
-		PorcionesBase:     d.PorcionesBase,
-		PorcionesElegidas: d.PorcionesElegidas,
-		Ingredientes:      make([]Ingrediente, len(d.Escalados)),
-		Pasos:             make([]Paso, len(d.Pasos)),
-		Observaciones:     make([]Observacion, len(d.Observaciones)),
-		Fotos:             make([]Foto, len(d.Fotos)),
-		Tags:              d.Tags,
-		CreadaEn:          d.CreadaEn,
-		ActualizadaEn:     d.ActualizadaEn,
-		Version:           d.Version,
+		Id:                   d.ID,
+		UsuarioId:            d.UsuarioID,
+		Autor:                Autor{Nick: d.AutorNick},
+		Visibilidad:          Visibilidad(d.Visibilidad),
+		Nombre:               d.Nombre,
+		PorcionesBase:        d.PorcionesBase,
+		PorcionesElegidas:    d.PorcionesElegidas,
+		Ingredientes:         make([]Ingrediente, len(d.Escalados)),
+		Pasos:                make([]Paso, len(d.Pasos)),
+		Observaciones:        make([]Observacion, len(d.Observaciones)),
+		Fotos:                make([]Foto, len(d.Fotos)),
+		Tags:                 d.Tags,
+		Referencias:          d.Referencias,
+		ReferenciasResueltas: make(map[string]ReferenciaResuelta, len(d.ReferenciasResueltas)),
+		Avisos:               make([]Aviso, len(d.Avisos)),
+		CreadaEn:             d.CreadaEn,
+		ActualizadaEn:        d.ActualizadaEn,
+		Version:              d.Version,
 	}
 	if r.Tags == nil {
 		r.Tags = []string{}
+	}
+	if r.Referencias == nil {
+		r.Referencias = []uuid.UUID{}
+	}
+	for id, ref := range d.ReferenciasResueltas {
+		rr := ReferenciaResuelta{Disponible: ref.Disponible}
+		if ref.Disponible {
+			nombre := ref.Nombre
+			rr.Nombre = &nombre
+		}
+		r.ReferenciasResueltas[id.String()] = rr
+	}
+	for i, a := range d.Avisos {
+		r.Avisos[i] = Aviso{Codigo: AvisoCodigo(a.Codigo), Ocultas: a.Ocultas, Recetas: enlaces(a.Recetas)}
 	}
 	if d.BasadaEn != nil {
 		r.BasadaEn = &BasadaEn{RecetaId: d.BasadaEn.RecetaID, UsuarioId: d.BasadaEn.UsuarioID}
@@ -213,6 +278,14 @@ func recetaJSON(d recetas.Detalle) Receta {
 	return r
 }
 
+func enlaces(refs []recetas.ResumenRef) []RecetaEnlace {
+	out := make([]RecetaEnlace, len(refs))
+	for i, r := range refs {
+		out[i] = RecetaEnlace{Id: r.ID, Nombre: r.Nombre}
+	}
+	return out
+}
+
 func solicitudInvalida() error {
 	return phttp.NuevoProblema(http.StatusBadRequest, phttp.CodigoSolicitudInvalida, "La solicitud no es válida")
 }
@@ -224,7 +297,11 @@ func problemaDe(err error) error {
 	if errors.As(err, &validacion) {
 		p := phttp.NuevoProblema(http.StatusUnprocessableEntity, "validacion", "Hay datos inválidos")
 		for _, c := range validacion.Campos {
-			p.Errores = append(p.Errores, phttp.ErrorCampo{Campo: c.Campo, Codigo: recetas.Codigo(c.Err)})
+			e := phttp.ErrorCampo{Campo: c.Campo, Codigo: recetas.Codigo(c.Err)}
+			if c.Ref != nil {
+				e.Ref = c.Ref.String()
+			}
+			p.Errores = append(p.Errores, e)
 		}
 		return p
 	}
@@ -232,6 +309,12 @@ func problemaDe(err error) error {
 	if errors.As(err, &conflicto) {
 		p := phttp.NuevoProblema(http.StatusConflict, recetas.Codigo(err), "Otro dispositivo guardó cambios en esta receta")
 		p.Detalle = map[string]any{"versionActual": conflicto.VersionActual}
+		return p
+	}
+	var enUso *recetas.RecetaEnUso
+	if errors.As(err, &enUso) {
+		p := phttp.NuevoProblema(http.StatusConflict, recetas.Codigo(err), "La receta está en uso")
+		p.Detalle = map[string]any{"usadaEn": enlaces(enUso.UsadaEn), "visibles": enUso.Visibles, "ocultas": enUso.Ocultas}
 		return p
 	}
 	switch {

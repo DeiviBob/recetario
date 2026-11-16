@@ -134,7 +134,10 @@ paths:
         La receta nueva es siempre **privada** y del usuario de la sesión (R12, R14):
         `usuarioId` y `visibilidad` no se aceptan en el cuerpo. Los tags se
         normalizan (spec §3) y `orden` se reasigna según la posición en cada lista.
-        Los textos con `[[id|texto]]` se guardan tal cual (las referencias llegan en la Fase 3).
+        Referencias (spec §2): cada `[[id|texto]]` de pasos, notas y observaciones tiene que
+        apuntar a una receta visible para el autor (propia o pública), si no →
+        `422 referencia_invalida` con `ref`. Si la receta forma un ciclo (R6) se guarda
+        igual y `avisos` trae `ciclo_referencias`.
       requestBody:
         required: true
         content:
@@ -227,15 +230,25 @@ paths:
       tags: [recetas]
       operationId: eliminarReceta
       summary: Borra una receta propia
+      description: |
+        Si otras recetas (no borradas) la usan y no viene `confirmar=true` →
+        `409 receta_en_uso` (R7). Con confirmación se borra y esas referencias pasan a
+        "receta no disponible".
+      parameters:
+        - $ref: "#/components/parameters/Confirmar"
       responses:
         "204":
           description: Borrada.
+        "400":
+          $ref: "#/components/responses/SolicitudInvalida"
         "401":
           $ref: "#/components/responses/NoAutorizado"
         "403":
           $ref: "#/components/responses/SinPermiso"
         "404":
           $ref: "#/components/responses/NoEncontrado"
+        "409":
+          $ref: "#/components/responses/RecetaEnUso"
 
   /recetas/{id}/visibilidad:
     parameters:
@@ -244,7 +257,12 @@ paths:
       tags: [recetas]
       operationId: cambiarVisibilidad
       summary: Pasa una receta propia a privada o pública
-      description: Sube la `version` igual que una edición.
+      description: |
+        Sube la `version` igual que una edición. Al pasar de pública a privada, si la
+        usan recetas **de otras personas** (que dejarían de verla) y no viene
+        `confirmar=true` → `409 receta_en_uso` (las recetas propias no cuentan).
+      parameters:
+        - $ref: "#/components/parameters/Confirmar"
       requestBody:
         required: true
         content:
@@ -267,9 +285,89 @@ paths:
         "404":
           $ref: "#/components/responses/NoEncontrado"
         "409":
-          $ref: "#/components/responses/ConflictoVersion"
+          description: |
+            `conflicto_version` (con `detalle.versionActual`) o `receta_en_uso` (con
+            `detalle.usadaEn`, `visibles`, `ocultas`; ver la respuesta `RecetaEnUso`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problema"
         "422":
           $ref: "#/components/responses/Validacion"
+
+  /recetas/{id}/usada-en:
+    parameters:
+      - $ref: "#/components/parameters/IdReceta"
+    get:
+      tags: [recetas]
+      operationId: listarUsadaEn
+      summary: Recetas que usan esta receta ("Usada en")
+      description: |
+        Solo las que quien pide puede ver (propias o públicas), de la más nueva a la más
+        vieja, paginadas por cursor. Si quien pide no puede ver esta receta → `404`.
+      security:
+        - {}
+        - cookieSesion: []
+      parameters:
+        - name: cursor
+          in: query
+          required: false
+          description: "`siguienteCursor` de la página anterior."
+          schema:
+            type: string
+        - name: limite
+          in: query
+          required: false
+          description: Tamaño de página (1–50, por defecto 20).
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Una página de recetas que la usan.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PaginaUsadaEn"
+        "400":
+          $ref: "#/components/responses/SolicitudInvalida"
+        "404":
+          $ref: "#/components/responses/NoEncontrado"
+        "422":
+          $ref: "#/components/responses/Validacion"
+
+  /recetas/referenciables:
+    get:
+      tags: [recetas]
+      operationId: listarReferenciables
+      summary: Recetas que puedo referenciar con `[[` (provisorio hasta la búsqueda)
+      description: |
+        Hasta 10 recetas que el usuario puede usar en una referencia, por nombre (sin
+        tildes ni mayúsculas, coincidencia parcial). Con `q` de menos de 3 caracteres,
+        solo las propias; desde 3, propias y públicas (propias primero). `excluir` saca
+        una receta (la que se está editando, R5). Lo reemplaza la búsqueda de la Fase 5.
+      parameters:
+        - name: q
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: excluir
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Recetas sugeridas.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListaReferenciables"
+        "400":
+          $ref: "#/components/responses/SolicitudInvalida"
+        "401":
+          $ref: "#/components/responses/NoAutorizado"
 
   /mis/recetas:
     get:
@@ -365,6 +463,13 @@ components:
       schema:
         type: string
         format: uuid
+    Confirmar:
+      name: confirmar
+      in: query
+      required: false
+      description: "`true` confirma la acción aunque otras recetas usen esta (R7)."
+      schema:
+        type: boolean
 
   headers:
     CookieSesion:
@@ -508,7 +613,8 @@ components:
     Receta:
       type: object
       required: [id, usuarioId, autor, visibilidad, basadaEn, nombre, porcionesBase, porcionesElegidas,
-                 ingredientes, pasos, observaciones, fotos, tags, creadaEn, actualizadaEn, version]
+                 ingredientes, pasos, observaciones, fotos, tags, referencias, referenciasResueltas,
+                 avisos, creadaEn, actualizadaEn, version]
       properties:
         id:
           type: string
@@ -552,6 +658,26 @@ components:
           description: Normalizados, sin `#` (la app los muestra con `#`).
           items:
             type: string
+        referencias:
+          type: array
+          description: |
+            Derivado: ids de las recetas que usa (`[[id|texto]]` en notas, pasos y
+            observaciones), sin repetir, en orden de aparición.
+          items:
+            type: string
+            format: uuid
+        referenciasResueltas:
+          type: object
+          description: |
+            Una entrada por cada id de `referencias`, según quien mira. Si no la puede ver
+            (privada ajena o borrada) solo `disponible: false`, sin nombre (R8).
+          additionalProperties:
+            $ref: "#/components/schemas/ReferenciaResuelta"
+        avisos:
+          type: array
+          description: Solo al guardar (`POST`/`PUT`); en las lecturas siempre vacía.
+          items:
+            $ref: "#/components/schemas/Aviso"
         creadaEn:
           type: string
           format: date-time
@@ -708,6 +834,91 @@ components:
           nullable: true
           description: "`null` = no hay más páginas."
 
+    ReferenciaResuelta:
+      type: object
+      required: [disponible]
+      properties:
+        disponible:
+          type: boolean
+        nombre:
+          type: string
+          description: Solo si `disponible`.
+
+    RecetaEnlace:
+      type: object
+      required: [id, nombre]
+      properties:
+        id:
+          type: string
+          format: uuid
+        nombre:
+          type: string
+
+    Aviso:
+      type: object
+      required: [codigo, recetas, ocultas]
+      properties:
+        codigo:
+          type: string
+          enum: [ciclo_referencias]
+        recetas:
+          type: array
+          description: |
+            Camino del ciclo empezando (y terminando) en esta receta. Solo las recetas que
+            el autor puede ver; las otras se cuentan en `ocultas`.
+          items:
+            $ref: "#/components/schemas/RecetaEnlace"
+        ocultas:
+          type: integer
+
+    RecetaQueUsa:
+      type: object
+      required: [id, nombre, autor]
+      properties:
+        id:
+          type: string
+          format: uuid
+        nombre:
+          type: string
+        autor:
+          $ref: "#/components/schemas/Autor"
+
+    PaginaUsadaEn:
+      type: object
+      required: [recetas, siguienteCursor]
+      properties:
+        recetas:
+          type: array
+          items:
+            $ref: "#/components/schemas/RecetaQueUsa"
+        siguienteCursor:
+          type: string
+          nullable: true
+          description: "`null` = no hay más páginas."
+
+    Referenciable:
+      type: object
+      required: [id, nombre, autor, esMia]
+      properties:
+        id:
+          type: string
+          format: uuid
+        nombre:
+          type: string
+        autor:
+          $ref: "#/components/schemas/Autor"
+        esMia:
+          type: boolean
+
+    ListaReferenciables:
+      type: object
+      required: [recetas]
+      properties:
+        recetas:
+          type: array
+          items:
+            $ref: "#/components/schemas/Referenciable"
+
     ListaTags:
       type: object
       required: [tags]
@@ -753,6 +964,10 @@ components:
         codigo:
           type: string
           example: cantidad_invalida
+        ref:
+          type: string
+          format: uuid
+          description: Receta referenciada que causó el error (`referencia_invalida`, `referencia_propia`).
 
   responses:
     SolicitudInvalida:
@@ -802,7 +1017,17 @@ components:
         `nombre_vacio`, `texto_vacio`, `muy_largo`, `demasiados_elementos`,
         `porciones_invalidas`, `cantidad_invalida`, `id_repetido`, `foto_invalida`,
         `tag_muy_largo`, `demasiados_tags` (campo `tags`), `visibilidad_invalida`,
-        `limite_invalido`.
+        `limite_invalido`, `referencia_invalida` y `referencia_propia` (campo del texto,
+        ej. `pasos[1].texto`, con `ref`), `demasiadas_referencias` (campo `referencias`).
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problema"
+    RecetaEnUso:
+      description: |
+        `receta_en_uso` (R7): otras recetas la usan. `detalle.usadaEn` = hasta 20 de las
+        que quien pide puede ver (`{id, nombre}`), `detalle.visibles` = cuántas puede ver
+        en total, `detalle.ocultas` = cuántas no. Se repite con `confirmar=true`.
       content:
         application/problem+json:
           schema:

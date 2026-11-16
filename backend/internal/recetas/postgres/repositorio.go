@@ -221,3 +221,126 @@ func (r *Repositorio) TagsDeUsuario(ctx context.Context, usuarioID uuid.UUID, pr
 	}
 	return tags, nil
 }
+
+// ReemplazarReferencias implementa recetas.Repositorio.
+func (r *Repositorio) ReemplazarReferencias(ctx context.Context, recetaID uuid.UUID, ids []uuid.UUID) error {
+	q := r.q(ctx)
+	if err := q.BorrarReferencias(ctx, recetaID); err != nil {
+		return fmt.Errorf("borrar referencias: %w", err)
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	if err := q.InsertarReferencias(ctx, InsertarReferenciasParams{RecetaID: recetaID, Ids: ids}); err != nil {
+		return fmt.Errorf("insertar referencias: %w", err)
+	}
+	return nil
+}
+
+// ReferenciasGuardadas implementa recetas.Repositorio.
+func (r *Repositorio) ReferenciasGuardadas(ctx context.Context, recetaID uuid.UUID) ([]uuid.UUID, error) {
+	ids, err := r.q(ctx).ReferenciasGuardadas(ctx, recetaID)
+	if err != nil {
+		return nil, fmt.Errorf("referencias guardadas: %w", err)
+	}
+	return ids, nil
+}
+
+// VisiblesPara implementa recetas.Repositorio.
+func (r *Repositorio) VisiblesPara(ctx context.Context, viewer uuid.UUID, ids []uuid.UUID) (map[uuid.UUID]string, error) {
+	out := map[uuid.UUID]string{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	filas, err := r.q(ctx).VisiblesPara(ctx, VisiblesParaParams{Ids: ids, Viewer: viewer})
+	if err != nil {
+		return nil, fmt.Errorf("recetas visibles: %w", err)
+	}
+	for _, f := range filas {
+		out[f.ID] = f.Nombre
+	}
+	return out, nil
+}
+
+// CicloDesde implementa recetas.Repositorio.
+func (r *Repositorio) CicloDesde(ctx context.Context, recetaID uuid.UUID) ([]uuid.UUID, error) {
+	ruta, err := r.q(ctx).CicloDesde(ctx, recetaID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("buscar ciclo: %w", err)
+	}
+	return ruta, nil
+}
+
+// UsadaEn implementa recetas.Repositorio.
+func (r *Repositorio) UsadaEn(ctx context.Context, referenciada, viewer, antesDe uuid.UUID, limite int) ([]recetas.RecetaDe, error) {
+	filas, err := r.q(ctx).UsadaEnPagina(ctx, UsadaEnPaginaParams{
+		ReferenciadaID: referenciada, CursorID: antesDe, Viewer: viewer,
+		Limite: int32(limite), //nolint:gosec // acotado por el servicio
+	})
+	if err != nil {
+		return nil, fmt.Errorf("usada en: %w", err)
+	}
+	out := make([]recetas.RecetaDe, len(filas))
+	for i, f := range filas {
+		out[i] = recetas.RecetaDe{ID: f.ID, Nombre: f.Nombre, UsuarioID: f.UsuarioID}
+	}
+	return out, nil
+}
+
+// ContarUsadaEn implementa recetas.Repositorio.
+func (r *Repositorio) ContarUsadaEn(ctx context.Context, referenciada, viewer, excluirUsuario uuid.UUID) (int, int, error) {
+	f, err := r.q(ctx).ContarUsadaEn(ctx, ContarUsadaEnParams{
+		ReferenciadaID: referenciada, Viewer: viewer, ExcluirUsuario: excluirUsuario,
+	})
+	if err != nil {
+		return 0, 0, fmt.Errorf("contar usada en: %w", err)
+	}
+	return int(f.Visibles), int(f.Ocultas), nil
+}
+
+// UsadaEnVisibles implementa recetas.Repositorio.
+func (r *Repositorio) UsadaEnVisibles(ctx context.Context, referenciada, viewer, excluirUsuario uuid.UUID, limite int) ([]recetas.ResumenRef, error) {
+	filas, err := r.q(ctx).UsadaEnVisibles(ctx, UsadaEnVisiblesParams{
+		ReferenciadaID: referenciada, Viewer: viewer, ExcluirUsuario: excluirUsuario,
+		Limite: int32(limite), //nolint:gosec // constante del servicio
+	})
+	if err != nil {
+		return nil, fmt.Errorf("usada en (visibles): %w", err)
+	}
+	out := make([]recetas.ResumenRef, len(filas))
+	for i, f := range filas {
+		out[i] = recetas.ResumenRef{ID: f.ID, Nombre: f.Nombre}
+	}
+	return out, nil
+}
+
+// Referenciables implementa recetas.Repositorio.
+func (r *Repositorio) Referenciables(ctx context.Context, usuario uuid.UUID, patron string, excluir uuid.UUID, conPublicas bool, limite int) ([]recetas.RecetaDe, error) {
+	lim := int32(limite) //nolint:gosec // constante del servicio
+	var out []recetas.RecetaDe
+	if conPublicas {
+		filas, err := r.q(ctx).ReferenciablesTodas(ctx, ReferenciablesTodasParams{
+			Patron: patron, UsuarioID: usuario, Excluir: excluir, Limite: lim,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("referenciables: %w", err)
+		}
+		for _, f := range filas {
+			out = append(out, recetas.RecetaDe{ID: f.ID, Nombre: f.Nombre, UsuarioID: f.UsuarioID})
+		}
+		return out, nil
+	}
+	filas, err := r.q(ctx).ReferenciablesPropias(ctx, ReferenciablesPropiasParams{
+		Patron: patron, UsuarioID: usuario, Excluir: excluir, Limite: lim,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("referenciables propias: %w", err)
+	}
+	for _, f := range filas {
+		out = append(out, recetas.RecetaDe{ID: f.ID, Nombre: f.Nombre, UsuarioID: f.UsuarioID})
+	}
+	return out, nil
+}

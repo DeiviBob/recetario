@@ -32,6 +32,39 @@ func (q *Queries) AutorPorID(ctx context.Context, id uuid.UUID) (AutorPorIDRow, 
 	return i, err
 }
 
+const autoresPorIDs = `-- name: AutoresPorIDs :many
+SELECT id, nick, (eliminado_en IS NOT NULL)::boolean AS eliminado
+FROM usuarios
+WHERE id = ANY ($1::uuid[])
+`
+
+type AutoresPorIDsRow struct {
+	ID        uuid.UUID
+	Nick      string
+	Eliminado bool
+}
+
+// Lo mismo para varios autores a la vez (listados de recetas).
+func (q *Queries) AutoresPorIDs(ctx context.Context, ids []uuid.UUID) ([]AutoresPorIDsRow, error) {
+	rows, err := q.db.Query(ctx, autoresPorIDs, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AutoresPorIDsRow
+	for rows.Next() {
+		var i AutoresPorIDsRow
+		if err := rows.Scan(&i.ID, &i.Nick, &i.Eliminado); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const borrarSesion = `-- name: BorrarSesion :exec
 DELETE FROM sesiones WHERE token_hash = $1
 `

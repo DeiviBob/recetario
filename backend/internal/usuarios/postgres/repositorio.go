@@ -90,6 +90,19 @@ func (r *Repositorio) AutorPorID(ctx context.Context, id uuid.UUID) (usuarios.Ni
 	return usuarios.Nick(f.Nick), f.Eliminado, nil
 }
 
+// AutoresPorIDs implementa usuarios.Repositorio.
+func (r *Repositorio) AutoresPorIDs(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]usuarios.Autor, error) {
+	filas, err := r.q(ctx).AutoresPorIDs(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("autores: %w", err)
+	}
+	out := make(map[uuid.UUID]usuarios.Autor, len(filas))
+	for _, f := range filas {
+		out[f.ID] = usuarios.Autor{Nick: usuarios.Nick(f.Nick), Eliminado: f.Eliminado}
+	}
+	return out, nil
+}
+
 // CrearSesion implementa usuarios.Repositorio.
 func (r *Repositorio) CrearSesion(ctx context.Context, s usuarios.Sesion) error {
 	if err := r.q(ctx).CrearSesion(ctx, CrearSesionParams{

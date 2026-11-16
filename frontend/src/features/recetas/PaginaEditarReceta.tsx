@@ -29,7 +29,7 @@ export function PaginaEditarReceta() {
 
   return (
     <EditorReceta key={`${r.id}-${String(reinicios)}`} titulo={`Editar: ${r.nombre}`}
-      inicial={borradorDesdeReceta(r)} version={r.version} volverA={`/recetas/${r.id}`}
+      inicial={borradorDesdeReceta(r)} version={r.version} volverA={`/recetas/${r.id}`} recetaId={r.id}
       guardar={(entrada, version) => actualizar.mutateAsync({ entrada, version: version ?? r.version })}
       onRecargar={async () => {
         await receta.refetch();

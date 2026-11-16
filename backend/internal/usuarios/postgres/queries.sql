@@ -19,6 +19,12 @@ SELECT nick, (eliminado_en IS NOT NULL)::boolean AS eliminado
 FROM usuarios
 WHERE id = $1;
 
+-- Lo mismo para varios autores a la vez (listados de recetas).
+-- name: AutoresPorIDs :many
+SELECT id, nick, (eliminado_en IS NOT NULL)::boolean AS eliminado
+FROM usuarios
+WHERE id = ANY (@ids::uuid[]);
+
 -- name: CrearSesion :exec
 INSERT INTO sesiones (token_hash, usuario_id, creada_en, expira_en, ultimo_uso_en)
 VALUES ($1, $2, $3, $4, $3);

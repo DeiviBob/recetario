@@ -71,3 +71,108 @@ WHERE r.usuario_id = @usuario_id
 GROUP BY t.tag
 ORDER BY count(*) DESC, t.tag
 LIMIT @limite;
+
+-- name: BorrarReferencias :exec
+DELETE FROM receta_referencias WHERE receta_id = @receta_id;
+
+-- name: InsertarReferencias :exec
+INSERT INTO receta_referencias (receta_id, referenciada_id)
+SELECT @receta_id, unnest(@ids::uuid[]);
+
+-- name: ReferenciasGuardadas :many
+SELECT referenciada_id FROM receta_referencias WHERE receta_id = @receta_id;
+
+-- name: VisiblesPara :many
+-- De los ids pedidos, los que el viewer puede ver (propios o públicos, no borrados).
+-- Sin sesión, viewer = uuid nulo (ninguna receta es de ese usuario).
+SELECT id, nombre
+FROM recetas
+WHERE id = ANY (@ids::uuid[])
+  AND eliminado_en IS NULL
+  AND (visibilidad = 'publica' OR usuario_id = @viewer);
+
+-- name: CicloDesde :one
+-- R6: el camino más corto que vuelve a la receta (profundidad máx. 10, ARQUITECTURA §5).
+-- La CTE se evalúa en anchura: los primeros 5000 caminos son los más cortos. Si el
+-- tope se agota sin encontrar ciclo no hay aviso (es un aviso, no bloquea el guardado).
+-- Una receta borrada no continúa el camino. Cada salto usa la PK (receta_id, …).
+WITH RECURSIVE camino (id, ruta) AS (
+  SELECT rr.referenciada_id, ARRAY[@receta_id::uuid, rr.referenciada_id]
+  FROM receta_referencias rr
+  WHERE rr.receta_id = @receta_id
+  UNION ALL
+  SELECT siguiente.referenciada_id, camino.ruta || siguiente.referenciada_id
+  FROM camino
+  JOIN recetas intermedia ON intermedia.id = camino.id AND intermedia.eliminado_en IS NULL
+  JOIN receta_referencias siguiente ON siguiente.receta_id = camino.id
+  WHERE camino.id <> @receta_id
+    AND cardinality(camino.ruta) <= 10
+    AND NOT siguiente.referenciada_id = ANY (camino.ruta[2:])
+),
+explorados AS (SELECT id, ruta FROM camino LIMIT 5000)
+SELECT ruta::uuid[] AS ruta
+FROM explorados
+WHERE id = @receta_id::uuid
+ORDER BY cardinality(ruta)
+LIMIT 1;
+
+-- name: UsadaEnPagina :many
+-- "Usada en": recetas visibles para el viewer que referencian a @referenciada_id,
+-- de la más nueva a la más vieja (UUIDv7), keyset con el índice receta_referencias_referenciada.
+SELECT r.id, r.nombre, r.usuario_id
+FROM receta_referencias rr
+JOIN recetas r ON r.id = rr.receta_id
+WHERE rr.referenciada_id = @referenciada_id
+  AND rr.receta_id < @cursor_id::uuid
+  AND r.eliminado_en IS NULL
+  AND (r.visibilidad = 'publica' OR r.usuario_id = @viewer)
+ORDER BY rr.receta_id DESC
+LIMIT @limite;
+
+-- name: ContarUsadaEn :one
+-- R7: cuántas recetas no borradas la usan, separadas en visibles / ocultas para el viewer.
+-- excluir_usuario (o uuid nulo) saca las de ese usuario (al pasar a privada, las del dueño no cuentan).
+SELECT
+  count(*) FILTER (WHERE r.visibilidad = 'publica' OR r.usuario_id = @viewer)::int AS visibles,
+  count(*) FILTER (WHERE NOT (r.visibilidad = 'publica' OR r.usuario_id = @viewer))::int AS ocultas
+FROM receta_referencias rr
+JOIN recetas r ON r.id = rr.receta_id
+WHERE rr.referenciada_id = @referenciada_id
+  AND r.eliminado_en IS NULL
+  AND r.usuario_id <> @excluir_usuario;
+
+-- name: UsadaEnVisibles :many
+-- Las primeras (más nuevas) de ContarUsadaEn que el viewer puede ver, para el 409 receta_en_uso.
+SELECT r.id, r.nombre
+FROM receta_referencias rr
+JOIN recetas r ON r.id = rr.receta_id
+WHERE rr.referenciada_id = @referenciada_id
+  AND r.eliminado_en IS NULL
+  AND r.usuario_id <> @excluir_usuario
+  AND (r.visibilidad = 'publica' OR r.usuario_id = @viewer)
+ORDER BY rr.receta_id DESC
+LIMIT @limite;
+
+-- name: ReferenciablesPropias :many
+-- Autocompletado de [[ con q corto: solo mis recetas (índice recetas_usuario_actualizada).
+-- @patron ya viene normalizado y con % _ \ escapados.
+SELECT id, nombre, usuario_id
+FROM recetas
+WHERE usuario_id = @usuario_id
+  AND eliminado_en IS NULL
+  AND id <> @excluir
+  AND nombre_busqueda LIKE '%' || normalizar(@patron::text) || '%'
+ORDER BY actualizada_en DESC, id DESC
+LIMIT @limite;
+
+-- name: ReferenciablesTodas :many
+-- Autocompletado de [[ con q de 3+ caracteres: mías y públicas, con el índice trigram
+-- recetas_nombre_trgm. Mías primero, después por parecido del nombre.
+SELECT id, nombre, usuario_id
+FROM recetas
+WHERE eliminado_en IS NULL
+  AND nombre_busqueda LIKE '%' || normalizar(@patron::text) || '%'
+  AND (visibilidad = 'publica' OR usuario_id = @usuario_id)
+  AND id <> @excluir
+ORDER BY (usuario_id = @usuario_id) DESC, similarity(nombre_busqueda, normalizar(@patron::text)) DESC, nombre_busqueda, id
+LIMIT @limite;

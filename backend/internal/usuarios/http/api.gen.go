@@ -33,6 +33,9 @@ type ErrorCampo struct {
 
 	// Codigo Example: cantidad_invalida
 	Codigo string `json:"codigo"`
+
+	// Ref Receta referenciada que causó el error (`referencia_invalida`, `referencia_propia`).
+	Ref *openapi_types.UUID `json:"ref,omitempty"`
 }
 
 // Problema Error en formato RFC 9457.

@@ -99,7 +99,10 @@ export interface paths {
          * @description La receta nueva es siempre **privada** y del usuario de la sesión (R12, R14):
          *     `usuarioId` y `visibilidad` no se aceptan en el cuerpo. Los tags se
          *     normalizan (spec §3) y `orden` se reasigna según la posición en cada lista.
-         *     Los textos con `[[id|texto]]` se guardan tal cual (las referencias llegan en la Fase 3).
+         *     Referencias (spec §2): cada `[[id|texto]]` de pasos, notas y observaciones tiene que
+         *     apuntar a una receta visible para el autor (propia o pública), si no →
+         *     `422 referencia_invalida` con `ref`. Si la receta forma un ciclo (R6) se guarda
+         *     igual y `avisos` trae `ciclo_referencias`.
          */
         post: operations["crearReceta"];
         delete?: never;
@@ -133,7 +136,12 @@ export interface paths {
          */
         put: operations["actualizarReceta"];
         post?: never;
-        /** Borra una receta propia */
+        /**
+         * Borra una receta propia
+         * @description Si otras recetas (no borradas) la usan y no viene `confirmar=true` →
+         *     `409 receta_en_uso` (R7). Con confirmación se borra y esas referencias pasan a
+         *     "receta no disponible".
+         */
         delete: operations["eliminarReceta"];
         options?: never;
         head?: never;
@@ -152,9 +160,57 @@ export interface paths {
         get?: never;
         /**
          * Pasa una receta propia a privada o pública
-         * @description Sube la `version` igual que una edición.
+         * @description Sube la `version` igual que una edición. Al pasar de pública a privada, si la
+         *     usan recetas **de otras personas** (que dejarían de verla) y no viene
+         *     `confirmar=true` → `409 receta_en_uso` (las recetas propias no cuentan).
          */
         put: operations["cambiarVisibilidad"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/recetas/{id}/usada-en": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["IdReceta"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Recetas que usan esta receta ("Usada en")
+         * @description Solo las que quien pide puede ver (propias o públicas), de la más nueva a la más
+         *     vieja, paginadas por cursor. Si quien pide no puede ver esta receta → `404`.
+         */
+        get: operations["listarUsadaEn"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/recetas/referenciables": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Recetas que puedo referenciar con `[[` (provisorio hasta la búsqueda)
+         * @description Hasta 10 recetas que el usuario puede usar en una referencia, por nombre (sin
+         *     tildes ni mayúsculas, coincidencia parcial). Con `q` de menos de 3 caracteres,
+         *     solo las propias; desde 3, propias y públicas (propias primero). `excluir` saca
+         *     una receta (la que se está editando, R5). Lo reemplaza la búsqueda de la Fase 5.
+         */
+        get: operations["listarReferenciables"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -329,6 +385,20 @@ export interface components {
             fotos: components["schemas"]["Foto"][];
             /** @description Normalizados, sin `#` (la app los muestra con `#`). */
             tags: string[];
+            /**
+             * @description Derivado: ids de las recetas que usa (`[[id|texto]]` en notas, pasos y
+             *     observaciones), sin repetir, en orden de aparición.
+             */
+            referencias: string[];
+            /**
+             * @description Una entrada por cada id de `referencias`, según quien mira. Si no la puede ver
+             *     (privada ajena o borrada) solo `disponible: false`, sin nombre (R8).
+             */
+            referenciasResueltas: {
+                [key: string]: components["schemas"]["ReferenciaResuelta"];
+            };
+            /** @description Solo al guardar (`POST`/`PUT`); en las lecturas siempre vacía. */
+            avisos: components["schemas"]["Aviso"][];
             /** Format: date-time */
             creadaEn: string;
             /** Format: date-time */
@@ -409,6 +479,47 @@ export interface components {
             /** @description `null` = no hay más páginas. */
             siguienteCursor: string | null;
         };
+        ReferenciaResuelta: {
+            disponible: boolean;
+            /** @description Solo si `disponible`. */
+            nombre?: string;
+        };
+        RecetaEnlace: {
+            /** Format: uuid */
+            id: string;
+            nombre: string;
+        };
+        Aviso: {
+            /** @enum {string} */
+            codigo: "ciclo_referencias";
+            /**
+             * @description Camino del ciclo empezando (y terminando) en esta receta. Solo las recetas que
+             *     el autor puede ver; las otras se cuentan en `ocultas`.
+             */
+            recetas: components["schemas"]["RecetaEnlace"][];
+            ocultas: number;
+        };
+        RecetaQueUsa: {
+            /** Format: uuid */
+            id: string;
+            nombre: string;
+            autor: components["schemas"]["Autor"];
+        };
+        PaginaUsadaEn: {
+            recetas: components["schemas"]["RecetaQueUsa"][];
+            /** @description `null` = no hay más páginas. */
+            siguienteCursor: string | null;
+        };
+        Referenciable: {
+            /** Format: uuid */
+            id: string;
+            nombre: string;
+            autor: components["schemas"]["Autor"];
+            esMia: boolean;
+        };
+        ListaReferenciables: {
+            recetas: components["schemas"]["Referenciable"][];
+        };
         ListaTags: {
             tags: string[];
         };
@@ -435,6 +546,11 @@ export interface components {
             campo: string;
             /** @example cantidad_invalida */
             codigo: string;
+            /**
+             * Format: uuid
+             * @description Receta referenciada que causó el error (`referencia_invalida`, `referencia_propia`).
+             */
+            ref?: string;
         };
     };
     responses: {
@@ -503,9 +619,23 @@ export interface components {
          *     `nombre_vacio`, `texto_vacio`, `muy_largo`, `demasiados_elementos`,
          *     `porciones_invalidas`, `cantidad_invalida`, `id_repetido`, `foto_invalida`,
          *     `tag_muy_largo`, `demasiados_tags` (campo `tags`), `visibilidad_invalida`,
-         *     `limite_invalido`.
+         *     `limite_invalido`, `referencia_invalida` y `referencia_propia` (campo del texto,
+         *     ej. `pasos[1].texto`, con `ref`), `demasiadas_referencias` (campo `referencias`).
          */
         Validacion: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problema"];
+            };
+        };
+        /**
+         * @description `receta_en_uso` (R7): otras recetas la usan. `detalle.usadaEn` = hasta 20 de las
+         *     que quien pide puede ver (`{id, nombre}`), `detalle.visibles` = cuántas puede ver
+         *     en total, `detalle.ocultas` = cuántas no. Se repite con `confirmar=true`.
+         */
+        RecetaEnUso: {
             headers: {
                 [name: string]: unknown;
             };
@@ -535,6 +665,8 @@ export interface components {
     };
     parameters: {
         IdReceta: string;
+        /** @description `true` confirma la acción aunque otras recetas usen esta (R7). */
+        Confirmar: boolean;
     };
     requestBodies: never;
     headers: {
@@ -731,7 +863,10 @@ export interface operations {
     };
     eliminarReceta: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description `true` confirma la acción aunque otras recetas usen esta (R7). */
+                confirmar?: components["parameters"]["Confirmar"];
+            };
             header?: never;
             path: {
                 id: components["parameters"]["IdReceta"];
@@ -747,14 +882,19 @@ export interface operations {
                 };
                 content?: never;
             };
+            400: components["responses"]["SolicitudInvalida"];
             401: components["responses"]["NoAutorizado"];
             403: components["responses"]["SinPermiso"];
             404: components["responses"]["NoEncontrado"];
+            409: components["responses"]["RecetaEnUso"];
         };
     };
     cambiarVisibilidad: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description `true` confirma la acción aunque otras recetas usen esta (R7). */
+                confirmar?: components["parameters"]["Confirmar"];
+            };
             header?: never;
             path: {
                 id: components["parameters"]["IdReceta"];
@@ -780,8 +920,74 @@ export interface operations {
             401: components["responses"]["NoAutorizado"];
             403: components["responses"]["SinPermiso"];
             404: components["responses"]["NoEncontrado"];
-            409: components["responses"]["ConflictoVersion"];
+            /**
+             * @description `conflicto_version` (con `detalle.versionActual`) o `receta_en_uso` (con
+             *     `detalle.usadaEn`, `visibles`, `ocultas`; ver la respuesta `RecetaEnUso`).
+             */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problema"];
+                };
+            };
             422: components["responses"]["Validacion"];
+        };
+    };
+    listarUsadaEn: {
+        parameters: {
+            query?: {
+                /** @description `siguienteCursor` de la página anterior. */
+                cursor?: string;
+                /** @description Tamaño de página (1–50, por defecto 20). */
+                limite?: number;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["IdReceta"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Una página de recetas que la usan. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginaUsadaEn"];
+                };
+            };
+            400: components["responses"]["SolicitudInvalida"];
+            404: components["responses"]["NoEncontrado"];
+            422: components["responses"]["Validacion"];
+        };
+    };
+    listarReferenciables: {
+        parameters: {
+            query?: {
+                q?: string;
+                excluir?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Recetas sugeridas. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListaReferenciables"];
+                };
+            };
+            400: components["responses"]["SolicitudInvalida"];
+            401: components["responses"]["NoAutorizado"];
         };
     };
     listarMisRecetas: {

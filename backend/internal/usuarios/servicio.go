@@ -255,6 +255,30 @@ func (s *Servicio) NickDe(ctx context.Context, usuarioID uuid.UUID) (string, err
 	return string(nick), nil
 }
 
+// NicksDe es NickDe para varios autores en una sola consulta. Si falta alguno → error.
+func (s *Servicio) NicksDe(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]string, error) {
+	out := make(map[uuid.UUID]string, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	autores, err := s.repo.AutoresPorIDs(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range ids {
+		a, ok := autores[id]
+		switch {
+		case !ok:
+			return nil, fmt.Errorf("autor %s: %w", id, ErrNoEncontrado)
+		case a.Eliminado:
+			out[id] = string(NickAnonimo)
+		default:
+			out[id] = string(a.Nick)
+		}
+	}
+	return out, nil
+}
+
 // ValidarSesion implementa sesion.Validador. Renueva el vencimiento como mucho
 // cada IntervaloRenovarSesion, sin pasar el tope absoluto.
 func (s *Servicio) ValidarSesion(ctx context.Context, tokenHash []byte) (sesion.Resultado, error) {

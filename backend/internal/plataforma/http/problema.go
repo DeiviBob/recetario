@@ -28,6 +28,8 @@ const (
 type ErrorCampo struct {
 	Campo  string `json:"campo"`
 	Codigo string `json:"codigo"`
+	// Ref es el id de la receta referenciada que causó el error, si aplica.
+	Ref string `json:"ref,omitempty"`
 }
 
 // Problema es el cuerpo de un error (ARQUITECTURA §11). Implementa error para

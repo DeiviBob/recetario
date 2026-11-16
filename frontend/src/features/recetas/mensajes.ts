@@ -1,6 +1,7 @@
 import { ErrorDeApi } from "../../api/cliente";
 import { CANTIDAD_MAX } from "../../shared/reglas/cantidad";
 import { PORCIONES_MAX } from "../../shared/reglas/escalado";
+import { REFERENCIAS_MAX } from "../../shared/reglas/referencias";
 import { TAG_LARGO_MAX, TAGS_MAX } from "../../shared/reglas/tags";
 
 // Mensajes por `codigo` estable del backend (nunca por el texto del error).
@@ -21,6 +22,10 @@ const MENSAJES: Record<string, string> = {
   conflicto_version: "Otro dispositivo guardó cambios en esta receta.",
   no_autenticado: "Tu sesión venció. Ingresá de nuevo.",
   origen_no_permitido: "No pudimos procesar la solicitud. Recargá la página.",
+  referencia_invalida: "Usa una receta que no existe o que no podés ver. Quitala o elegí otra con [[.",
+  referencia_propia: "Una receta no puede usarse a sí misma.",
+  demasiadas_referencias: `Podés usar hasta ${String(REFERENCIAS_MAX)} recetas distintas.`,
+  receta_en_uso: "Otras recetas usan esta receta.",
 };
 
 export const GENERICO = "No pudimos conectar con el servidor. Probá de nuevo en un rato.";

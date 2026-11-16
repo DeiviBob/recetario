@@ -17,6 +17,21 @@ import (
 	openapi_types "github.com/oapi-codegen/runtime/types"
 )
 
+// Defines values for AvisoCodigo.
+const (
+	CicloReferencias AvisoCodigo = "ciclo_referencias"
+)
+
+// Valid indicates whether the value is a known member of the AvisoCodigo enum.
+func (e AvisoCodigo) Valid() bool {
+	switch e {
+	case CicloReferencias:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for Visibilidad.
 const (
 	Privada Visibilidad = "privada"
@@ -41,6 +56,19 @@ type Autor struct {
 	Nick string `json:"nick"`
 }
 
+// Aviso defines model for Aviso.
+type Aviso struct {
+	Codigo  AvisoCodigo `json:"codigo"`
+	Ocultas int         `json:"ocultas"`
+
+	// Recetas Camino del ciclo empezando (y terminando) en esta receta. Solo las recetas que
+	// el autor puede ver; las otras se cuentan en `ocultas`.
+	Recetas []RecetaEnlace `json:"recetas"`
+}
+
+// AvisoCodigo defines model for Aviso.Codigo.
+type AvisoCodigo string
+
 // BasadaEn Receta original si es una copia (Fase 8); si no, `null`.
 type BasadaEn struct {
 	RecetaId  openapi_types.UUID `json:"recetaId"`
@@ -60,6 +88,9 @@ type ErrorCampo struct {
 
 	// Codigo Example: cantidad_invalida
 	Codigo string `json:"codigo"`
+
+	// Ref Receta referenciada que causó el error (`referencia_invalida`, `referencia_propia`).
+	Ref *openapi_types.UUID `json:"ref,omitempty"`
 }
 
 // Foto defines model for Foto.
@@ -119,6 +150,11 @@ type IngredienteEntrada struct {
 	Unidad *string `json:"unidad,omitempty"`
 }
 
+// ListaReferenciables defines model for ListaReferenciables.
+type ListaReferenciables struct {
+	Recetas []Referenciable `json:"recetas"`
+}
+
 // ListaTags defines model for ListaTags.
 type ListaTags struct {
 	Tags []string `json:"tags"`
@@ -141,6 +177,14 @@ type ObservacionEntrada struct {
 // PaginaRecetas defines model for PaginaRecetas.
 type PaginaRecetas struct {
 	Recetas []ResumenReceta `json:"recetas"`
+
+	// SiguienteCursor `null` = no hay más páginas.
+	SiguienteCursor *string `json:"siguienteCursor"`
+}
+
+// PaginaUsadaEn defines model for PaginaUsadaEn.
+type PaginaUsadaEn struct {
+	Recetas []RecetaQueUsa `json:"recetas"`
 
 	// SiguienteCursor `null` = no hay más páginas.
 	SiguienteCursor *string `json:"siguienteCursor"`
@@ -185,6 +229,9 @@ type Receta struct {
 	ActualizadaEn time.Time `json:"actualizadaEn"`
 	Autor         Autor     `json:"autor"`
 
+	// Avisos Solo al guardar (`POST`/`PUT`); en las lecturas siempre vacía.
+	Avisos []Aviso `json:"avisos"`
+
 	// BasadaEn Receta original si es una copia (Fase 8); si no, `null`.
 	BasadaEn *BasadaEn `json:"basadaEn"`
 	CreadaEn time.Time `json:"creadaEn"`
@@ -200,6 +247,14 @@ type Receta struct {
 
 	// PorcionesElegidas Porciones de `cantidadEscalada`/`cantidadMostrada` (= porcionesBase sin `?porciones`).
 	PorcionesElegidas int `json:"porcionesElegidas"`
+
+	// Referencias Derivado: ids de las recetas que usa (`[[id|texto]]` en notas, pasos y
+	// observaciones), sin repetir, en orden de aparición.
+	Referencias []openapi_types.UUID `json:"referencias"`
+
+	// ReferenciasResueltas Una entrada por cada id de `referencias`, según quien mira. Si no la puede ver
+	// (privada ajena o borrada) solo `disponible: false`, sin nombre (R8).
+	ReferenciasResueltas map[string]ReferenciaResuelta `json:"referenciasResueltas"`
 
 	// Tags Normalizados, sin `#` (la app los muestra con `#`).
 	Tags []string `json:"tags"`
@@ -237,6 +292,12 @@ type RecetaEdicion struct {
 	Version int `json:"version"`
 }
 
+// RecetaEnlace defines model for RecetaEnlace.
+type RecetaEnlace struct {
+	Id     openapi_types.UUID `json:"id"`
+	Nombre string             `json:"nombre"`
+}
+
 // RecetaEntrada defines model for RecetaEntrada.
 type RecetaEntrada struct {
 	// Fotos Tiene que venir vacía hasta la Fase 4 (si no, `foto_invalida`).
@@ -261,6 +322,29 @@ type RecetaEntrada struct {
 	Tags []string `json:"tags"`
 }
 
+// RecetaQueUsa defines model for RecetaQueUsa.
+type RecetaQueUsa struct {
+	Autor  Autor              `json:"autor"`
+	Id     openapi_types.UUID `json:"id"`
+	Nombre string             `json:"nombre"`
+}
+
+// ReferenciaResuelta defines model for ReferenciaResuelta.
+type ReferenciaResuelta struct {
+	Disponible bool `json:"disponible"`
+
+	// Nombre Solo si `disponible`.
+	Nombre *string `json:"nombre,omitempty"`
+}
+
+// Referenciable defines model for Referenciable.
+type Referenciable struct {
+	Autor  Autor              `json:"autor"`
+	EsMia  bool               `json:"esMia"`
+	Id     openapi_types.UUID `json:"id"`
+	Nombre string             `json:"nombre"`
+}
+
 // ResumenReceta defines model for ResumenReceta.
 type ResumenReceta struct {
 	ActualizadaEn time.Time          `json:"actualizadaEn"`
@@ -274,6 +358,9 @@ type ResumenReceta struct {
 // Visibilidad defines model for Visibilidad.
 type Visibilidad string
 
+// Confirmar defines model for Confirmar.
+type Confirmar = bool
+
 // IdReceta defines model for IdReceta.
 type IdReceta = openapi_types.UUID
 
@@ -285,6 +372,9 @@ type NoAutorizado = Problema
 
 // NoEncontrado Error en formato RFC 9457.
 type NoEncontrado = Problema
+
+// RecetaEnUso Error en formato RFC 9457.
+type RecetaEnUso = Problema
 
 // SinPermiso Error en formato RFC 9457.
 type SinPermiso = Problema
@@ -309,10 +399,37 @@ type ListarMisTagsParams struct {
 	Prefijo *string `form:"prefijo,omitempty" json:"prefijo,omitempty"`
 }
 
+// ListarReferenciablesParams defines parameters for ListarReferenciables.
+type ListarReferenciablesParams struct {
+	Q       *string             `form:"q,omitempty" json:"q,omitempty"`
+	Excluir *openapi_types.UUID `form:"excluir,omitempty" json:"excluir,omitempty"`
+}
+
+// EliminarRecetaParams defines parameters for EliminarReceta.
+type EliminarRecetaParams struct {
+	// Confirmar `true` confirma la acción aunque otras recetas usen esta (R7).
+	Confirmar *Confirmar `form:"confirmar,omitempty" json:"confirmar,omitempty"`
+}
+
 // ObtenerRecetaParams defines parameters for ObtenerReceta.
 type ObtenerRecetaParams struct {
 	// Porciones Porciones para escalar (1–1000). Sin este parámetro, las de la receta.
 	Porciones *int `form:"porciones,omitempty" json:"porciones,omitempty"`
+}
+
+// ListarUsadaEnParams defines parameters for ListarUsadaEn.
+type ListarUsadaEnParams struct {
+	// Cursor `siguienteCursor` de la página anterior.
+	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
+
+	// Limite Tamaño de página (1–50, por defecto 20).
+	Limite *int `form:"limite,omitempty" json:"limite,omitempty"`
+}
+
+// CambiarVisibilidadParams defines parameters for CambiarVisibilidad.
+type CambiarVisibilidadParams struct {
+	// Confirmar `true` confirma la acción aunque otras recetas usen esta (R7).
+	Confirmar *Confirmar `form:"confirmar,omitempty" json:"confirmar,omitempty"`
 }
 
 // CrearRecetaJSONRequestBody defines body for CrearReceta for application/json ContentType.
@@ -335,18 +452,24 @@ type ServerInterface interface {
 	// CrearReceta Crea una receta del usuario de la sesión
 	// (POST /recetas)
 	CrearReceta(w http.ResponseWriter, r *http.Request)
+	// ListarReferenciables Recetas que puedo referenciar con `[[` (provisorio hasta la búsqueda)
+	// (GET /recetas/referenciables)
+	ListarReferenciables(w http.ResponseWriter, r *http.Request, params ListarReferenciablesParams)
 	// EliminarReceta Borra una receta propia
 	// (DELETE /recetas/{id})
-	EliminarReceta(w http.ResponseWriter, r *http.Request, id IdReceta)
+	EliminarReceta(w http.ResponseWriter, r *http.Request, id IdReceta, params EliminarRecetaParams)
 	// ObtenerReceta Lee una receta (opcionalmente escalada a N porciones)
 	// (GET /recetas/{id})
 	ObtenerReceta(w http.ResponseWriter, r *http.Request, id IdReceta, params ObtenerRecetaParams)
 	// ActualizarReceta Reemplaza el contenido de una receta propia
 	// (PUT /recetas/{id})
 	ActualizarReceta(w http.ResponseWriter, r *http.Request, id IdReceta)
+	// ListarUsadaEn Recetas que usan esta receta ("Usada en")
+	// (GET /recetas/{id}/usada-en)
+	ListarUsadaEn(w http.ResponseWriter, r *http.Request, id IdReceta, params ListarUsadaEnParams)
 	// CambiarVisibilidad Pasa una receta propia a privada o pública
 	// (PUT /recetas/{id}/visibilidad)
-	CambiarVisibilidad(w http.ResponseWriter, r *http.Request, id IdReceta)
+	CambiarVisibilidad(w http.ResponseWriter, r *http.Request, id IdReceta, params CambiarVisibilidadParams)
 }
 
 // Unimplemented server implementation that returns http.StatusNotImplemented for each endpoint.
@@ -371,9 +494,15 @@ func (_ Unimplemented) CrearReceta(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// ListarReferenciables Recetas que puedo referenciar con `[[` (provisorio hasta la búsqueda)
+// (GET /recetas/referenciables)
+func (_ Unimplemented) ListarReferenciables(w http.ResponseWriter, r *http.Request, params ListarReferenciablesParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // EliminarReceta Borra una receta propia
 // (DELETE /recetas/{id})
-func (_ Unimplemented) EliminarReceta(w http.ResponseWriter, r *http.Request, id IdReceta) {
+func (_ Unimplemented) EliminarReceta(w http.ResponseWriter, r *http.Request, id IdReceta, params EliminarRecetaParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -389,9 +518,15 @@ func (_ Unimplemented) ActualizarReceta(w http.ResponseWriter, r *http.Request, 
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// ListarUsadaEn Recetas que usan esta receta ("Usada en")
+// (GET /recetas/{id}/usada-en)
+func (_ Unimplemented) ListarUsadaEn(w http.ResponseWriter, r *http.Request, id IdReceta, params ListarUsadaEnParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // CambiarVisibilidad Pasa una receta propia a privada o pública
 // (PUT /recetas/{id}/visibilidad)
-func (_ Unimplemented) CambiarVisibilidad(w http.ResponseWriter, r *http.Request, id IdReceta) {
+func (_ Unimplemented) CambiarVisibilidad(w http.ResponseWriter, r *http.Request, id IdReceta, params CambiarVisibilidadParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -497,6 +632,52 @@ func (siw *ServerInterfaceWrapper) CrearReceta(w http.ResponseWriter, r *http.Re
 	handler.ServeHTTP(w, r)
 }
 
+// ListarReferenciables operation middleware
+func (siw *ServerInterfaceWrapper) ListarReferenciables(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListarReferenciablesParams
+
+	// ------------- Optional query parameter "q" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "q", r.URL.Query(), &params.Q, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "q"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "q", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "excluir" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "excluir", r.URL.Query(), &params.Excluir, runtime.BindQueryParameterOptions{Type: "string", Format: "uuid"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "excluir"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "excluir", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListarReferenciables(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // EliminarReceta operation middleware
 func (siw *ServerInterfaceWrapper) EliminarReceta(w http.ResponseWriter, r *http.Request) {
 
@@ -512,8 +693,24 @@ func (siw *ServerInterfaceWrapper) EliminarReceta(w http.ResponseWriter, r *http
 		return
 	}
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params EliminarRecetaParams
+
+	// ------------- Optional query parameter "confirmar" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "confirmar", r.URL.Query(), &params.Confirmar, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "confirmar"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "confirmar", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.EliminarReceta(w, r, id)
+		siw.Handler.EliminarReceta(w, r, id, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -591,6 +788,61 @@ func (siw *ServerInterfaceWrapper) ActualizarReceta(w http.ResponseWriter, r *ht
 	handler.ServeHTTP(w, r)
 }
 
+// ListarUsadaEn operation middleware
+func (siw *ServerInterfaceWrapper) ListarUsadaEn(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id IdReceta
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListarUsadaEnParams
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limite" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limite", r.URL.Query(), &params.Limite, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limite"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limite", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListarUsadaEn(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // CambiarVisibilidad operation middleware
 func (siw *ServerInterfaceWrapper) CambiarVisibilidad(w http.ResponseWriter, r *http.Request) {
 
@@ -606,8 +858,24 @@ func (siw *ServerInterfaceWrapper) CambiarVisibilidad(w http.ResponseWriter, r *
 		return
 	}
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CambiarVisibilidadParams
+
+	// ------------- Optional query parameter "confirmar" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "confirmar", r.URL.Query(), &params.Confirmar, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "confirmar"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "confirmar", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.CambiarVisibilidad(w, r, id)
+		siw.Handler.CambiarVisibilidad(w, r, id, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -746,6 +1014,12 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Put(options.BaseURL+"/recetas/{id}/visibilidad", wrapper.CambiarVisibilidad)
 	})
 	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/recetas/{id}/usada-en", wrapper.ListarUsadaEn)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/recetas/referenciables", wrapper.ListarReferenciables)
+	})
+	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/mis/recetas", wrapper.ListarMisRecetas)
 	})
 	r.Group(func(r chi.Router) {
@@ -760,6 +1034,8 @@ type ConflictoVersionApplicationProblemPlusJSONResponse Problema
 type NoAutorizadoApplicationProblemPlusJSONResponse Problema
 
 type NoEncontradoApplicationProblemPlusJSONResponse Problema
+
+type RecetaEnUsoApplicationProblemPlusJSONResponse Problema
 
 type SinPermisoApplicationProblemPlusJSONResponse Problema
 
@@ -945,8 +1221,63 @@ func (response CrearReceta422ApplicationProblemPlusJSONResponse) VisitCrearRecet
 	return err
 }
 
+type ListarReferenciablesRequestObject struct {
+	Params ListarReferenciablesParams
+}
+
+type ListarReferenciablesResponseObject interface {
+	VisitListarReferenciablesResponse(w http.ResponseWriter) error
+}
+
+type ListarReferenciables200JSONResponse ListaReferenciables
+
+func (response ListarReferenciables200JSONResponse) VisitListarReferenciablesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListarReferenciables400ApplicationProblemPlusJSONResponse struct {
+	SolicitudInvalidaApplicationProblemPlusJSONResponse
+}
+
+func (response ListarReferenciables400ApplicationProblemPlusJSONResponse) VisitListarReferenciablesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListarReferenciables401ApplicationProblemPlusJSONResponse struct {
+	NoAutorizadoApplicationProblemPlusJSONResponse
+}
+
+func (response ListarReferenciables401ApplicationProblemPlusJSONResponse) VisitListarReferenciablesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type EliminarRecetaRequestObject struct {
-	Id IdReceta `json:"id"`
+	Id     IdReceta `json:"id"`
+	Params EliminarRecetaParams
 }
 
 type EliminarRecetaResponseObject interface {
@@ -959,6 +1290,22 @@ type EliminarReceta204Response struct {
 func (response EliminarReceta204Response) VisitEliminarRecetaResponse(w http.ResponseWriter) error {
 	w.WriteHeader(204)
 	return nil
+}
+
+type EliminarReceta400ApplicationProblemPlusJSONResponse struct {
+	SolicitudInvalidaApplicationProblemPlusJSONResponse
+}
+
+func (response EliminarReceta400ApplicationProblemPlusJSONResponse) VisitEliminarRecetaResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
 }
 
 type EliminarReceta401ApplicationProblemPlusJSONResponse struct {
@@ -1005,6 +1352,22 @@ func (response EliminarReceta404ApplicationProblemPlusJSONResponse) VisitElimina
 	}
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EliminarReceta409ApplicationProblemPlusJSONResponse struct {
+	RecetaEnUsoApplicationProblemPlusJSONResponse
+}
+
+func (response EliminarReceta409ApplicationProblemPlusJSONResponse) VisitEliminarRecetaResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -1199,9 +1562,81 @@ func (response ActualizarReceta422ApplicationProblemPlusJSONResponse) VisitActua
 	return err
 }
 
+type ListarUsadaEnRequestObject struct {
+	Id     IdReceta `json:"id"`
+	Params ListarUsadaEnParams
+}
+
+type ListarUsadaEnResponseObject interface {
+	VisitListarUsadaEnResponse(w http.ResponseWriter) error
+}
+
+type ListarUsadaEn200JSONResponse PaginaUsadaEn
+
+func (response ListarUsadaEn200JSONResponse) VisitListarUsadaEnResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListarUsadaEn400ApplicationProblemPlusJSONResponse struct {
+	SolicitudInvalidaApplicationProblemPlusJSONResponse
+}
+
+func (response ListarUsadaEn400ApplicationProblemPlusJSONResponse) VisitListarUsadaEnResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListarUsadaEn404ApplicationProblemPlusJSONResponse struct {
+	NoEncontradoApplicationProblemPlusJSONResponse
+}
+
+func (response ListarUsadaEn404ApplicationProblemPlusJSONResponse) VisitListarUsadaEnResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListarUsadaEn422ApplicationProblemPlusJSONResponse struct {
+	ValidacionApplicationProblemPlusJSONResponse
+}
+
+func (response ListarUsadaEn422ApplicationProblemPlusJSONResponse) VisitListarUsadaEnResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type CambiarVisibilidadRequestObject struct {
-	Id   IdReceta `json:"id"`
-	Body *CambiarVisibilidadJSONRequestBody
+	Id     IdReceta `json:"id"`
+	Params CambiarVisibilidadParams
+	Body   *CambiarVisibilidadJSONRequestBody
 }
 
 type CambiarVisibilidadResponseObject interface {
@@ -1286,9 +1721,7 @@ func (response CambiarVisibilidad404ApplicationProblemPlusJSONResponse) VisitCam
 	return err
 }
 
-type CambiarVisibilidad409ApplicationProblemPlusJSONResponse struct {
-	ConflictoVersionApplicationProblemPlusJSONResponse
-}
+type CambiarVisibilidad409ApplicationProblemPlusJSONResponse Problema
 
 func (response CambiarVisibilidad409ApplicationProblemPlusJSONResponse) VisitCambiarVisibilidadResponse(w http.ResponseWriter) error {
 
@@ -1329,6 +1762,9 @@ type StrictServerInterface interface {
 	// CrearReceta Crea una receta del usuario de la sesión
 	// (POST /recetas)
 	CrearReceta(ctx context.Context, request CrearRecetaRequestObject) (CrearRecetaResponseObject, error)
+	// ListarReferenciables Recetas que puedo referenciar con `[[` (provisorio hasta la búsqueda)
+	// (GET /recetas/referenciables)
+	ListarReferenciables(ctx context.Context, request ListarReferenciablesRequestObject) (ListarReferenciablesResponseObject, error)
 	// EliminarReceta Borra una receta propia
 	// (DELETE /recetas/{id})
 	EliminarReceta(ctx context.Context, request EliminarRecetaRequestObject) (EliminarRecetaResponseObject, error)
@@ -1338,6 +1774,9 @@ type StrictServerInterface interface {
 	// ActualizarReceta Reemplaza el contenido de una receta propia
 	// (PUT /recetas/{id})
 	ActualizarReceta(ctx context.Context, request ActualizarRecetaRequestObject) (ActualizarRecetaResponseObject, error)
+	// ListarUsadaEn Recetas que usan esta receta ("Usada en")
+	// (GET /recetas/{id}/usada-en)
+	ListarUsadaEn(ctx context.Context, request ListarUsadaEnRequestObject) (ListarUsadaEnResponseObject, error)
 	// CambiarVisibilidad Pasa una receta propia a privada o pública
 	// (PUT /recetas/{id}/visibilidad)
 	CambiarVisibilidad(ctx context.Context, request CambiarVisibilidadRequestObject) (CambiarVisibilidadResponseObject, error)
@@ -1465,11 +1904,38 @@ func (sh *strictHandler) CrearReceta(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// ListarReferenciables operation middleware
+func (sh *strictHandler) ListarReferenciables(w http.ResponseWriter, r *http.Request, params ListarReferenciablesParams) {
+	var request ListarReferenciablesRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListarReferenciables(ctx, request.(ListarReferenciablesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListarReferenciables")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListarReferenciablesResponseObject); ok {
+		if err := validResponse.VisitListarReferenciablesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // EliminarReceta operation middleware
-func (sh *strictHandler) EliminarReceta(w http.ResponseWriter, r *http.Request, id IdReceta) {
+func (sh *strictHandler) EliminarReceta(w http.ResponseWriter, r *http.Request, id IdReceta, params EliminarRecetaParams) {
 	var request EliminarRecetaRequestObject
 
 	request.Id = id
+	request.Params = params
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
 		return sh.ssi.EliminarReceta(ctx, request.(EliminarRecetaRequestObject))
@@ -1551,11 +2017,39 @@ func (sh *strictHandler) ActualizarReceta(w http.ResponseWriter, r *http.Request
 	}
 }
 
+// ListarUsadaEn operation middleware
+func (sh *strictHandler) ListarUsadaEn(w http.ResponseWriter, r *http.Request, id IdReceta, params ListarUsadaEnParams) {
+	var request ListarUsadaEnRequestObject
+
+	request.Id = id
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListarUsadaEn(ctx, request.(ListarUsadaEnRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListarUsadaEn")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListarUsadaEnResponseObject); ok {
+		if err := validResponse.VisitListarUsadaEnResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // CambiarVisibilidad operation middleware
-func (sh *strictHandler) CambiarVisibilidad(w http.ResponseWriter, r *http.Request, id IdReceta) {
+func (sh *strictHandler) CambiarVisibilidad(w http.ResponseWriter, r *http.Request, id IdReceta, params CambiarVisibilidadParams) {
 	var request CambiarVisibilidadRequestObject
 
 	request.Id = id
+	request.Params = params
 
 	var body CambiarVisibilidadJSONRequestBody
 	if err := runtime.BindJSONBody(r, &body); err != nil {

@@ -64,6 +64,15 @@ func (q *Queries) ActualizarReceta(ctx context.Context, arg ActualizarRecetaPara
 	return version, err
 }
 
+const borrarReferencias = `-- name: BorrarReferencias :exec
+DELETE FROM receta_referencias WHERE receta_id = $1
+`
+
+func (q *Queries) BorrarReferencias(ctx context.Context, recetaID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, borrarReferencias, recetaID)
+	return err
+}
+
 const cambiarVisibilidad = `-- name: CambiarVisibilidad :one
 UPDATE recetas SET
   visibilidad = $1,
@@ -90,6 +99,70 @@ func (q *Queries) CambiarVisibilidad(ctx context.Context, arg CambiarVisibilidad
 	var version int32
 	err := row.Scan(&version)
 	return version, err
+}
+
+const cicloDesde = `-- name: CicloDesde :one
+WITH RECURSIVE camino (id, ruta) AS (
+  SELECT rr.referenciada_id, ARRAY[$1::uuid, rr.referenciada_id]
+  FROM receta_referencias rr
+  WHERE rr.receta_id = $1
+  UNION ALL
+  SELECT siguiente.referenciada_id, camino.ruta || siguiente.referenciada_id
+  FROM camino
+  JOIN recetas intermedia ON intermedia.id = camino.id AND intermedia.eliminado_en IS NULL
+  JOIN receta_referencias siguiente ON siguiente.receta_id = camino.id
+  WHERE camino.id <> $1
+    AND cardinality(camino.ruta) <= 10
+    AND NOT siguiente.referenciada_id = ANY (camino.ruta[2:])
+),
+explorados AS (SELECT id, ruta FROM camino LIMIT 5000)
+SELECT ruta::uuid[] AS ruta
+FROM explorados
+WHERE id = $1::uuid
+ORDER BY cardinality(ruta)
+LIMIT 1
+`
+
+// R6: el camino más corto que vuelve a la receta (profundidad máx. 10, ARQUITECTURA §5).
+// La CTE se evalúa en anchura: los primeros 5000 caminos son los más cortos. Si el
+// tope se agota sin encontrar ciclo no hay aviso (es un aviso, no bloquea el guardado).
+// Una receta borrada no continúa el camino. Cada salto usa la PK (receta_id, …).
+func (q *Queries) CicloDesde(ctx context.Context, recetaID uuid.UUID) ([]uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, cicloDesde, recetaID)
+	var ruta []uuid.UUID
+	err := row.Scan(&ruta)
+	return ruta, err
+}
+
+const contarUsadaEn = `-- name: ContarUsadaEn :one
+SELECT
+  count(*) FILTER (WHERE r.visibilidad = 'publica' OR r.usuario_id = $1)::int AS visibles,
+  count(*) FILTER (WHERE NOT (r.visibilidad = 'publica' OR r.usuario_id = $1))::int AS ocultas
+FROM receta_referencias rr
+JOIN recetas r ON r.id = rr.receta_id
+WHERE rr.referenciada_id = $2
+  AND r.eliminado_en IS NULL
+  AND r.usuario_id <> $3
+`
+
+type ContarUsadaEnParams struct {
+	Viewer         uuid.UUID
+	ReferenciadaID uuid.UUID
+	ExcluirUsuario uuid.UUID
+}
+
+type ContarUsadaEnRow struct {
+	Visibles int32
+	Ocultas  int32
+}
+
+// R7: cuántas recetas no borradas la usan, separadas en visibles / ocultas para el viewer.
+// excluir_usuario (o uuid nulo) saca las de ese usuario (al pasar a privada, las del dueño no cuentan).
+func (q *Queries) ContarUsadaEn(ctx context.Context, arg ContarUsadaEnParams) (ContarUsadaEnRow, error) {
+	row := q.db.QueryRow(ctx, contarUsadaEn, arg.Viewer, arg.ReferenciadaID, arg.ExcluirUsuario)
+	var i ContarUsadaEnRow
+	err := row.Scan(&i.Visibles, &i.Ocultas)
+	return i, err
 }
 
 const crearReceta = `-- name: CrearReceta :exec
@@ -154,6 +227,21 @@ func (q *Queries) EliminarReceta(ctx context.Context, arg EliminarRecetaParams) 
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const insertarReferencias = `-- name: InsertarReferencias :exec
+INSERT INTO receta_referencias (receta_id, referenciada_id)
+SELECT $1, unnest($2::uuid[])
+`
+
+type InsertarReferenciasParams struct {
+	RecetaID uuid.UUID
+	Ids      []uuid.UUID
+}
+
+func (q *Queries) InsertarReferencias(ctx context.Context, arg InsertarReferenciasParams) error {
+	_, err := q.db.Exec(ctx, insertarReferencias, arg.RecetaID, arg.Ids)
+	return err
 }
 
 const listarRecetasDeUsuario = `-- name: ListarRecetasDeUsuario :many
@@ -265,6 +353,132 @@ func (q *Queries) RecetaPorID(ctx context.Context, id uuid.UUID) (RecetaPorIDRow
 	return i, err
 }
 
+const referenciablesPropias = `-- name: ReferenciablesPropias :many
+SELECT id, nombre, usuario_id
+FROM recetas
+WHERE usuario_id = $1
+  AND eliminado_en IS NULL
+  AND id <> $2
+  AND nombre_busqueda LIKE '%' || normalizar($3::text) || '%'
+ORDER BY actualizada_en DESC, id DESC
+LIMIT $4
+`
+
+type ReferenciablesPropiasParams struct {
+	UsuarioID uuid.UUID
+	Excluir   uuid.UUID
+	Patron    string
+	Limite    int32
+}
+
+type ReferenciablesPropiasRow struct {
+	ID        uuid.UUID
+	Nombre    string
+	UsuarioID uuid.UUID
+}
+
+// Autocompletado de [[ con q corto: solo mis recetas (índice recetas_usuario_actualizada).
+// @patron ya viene normalizado y con % _ \ escapados.
+func (q *Queries) ReferenciablesPropias(ctx context.Context, arg ReferenciablesPropiasParams) ([]ReferenciablesPropiasRow, error) {
+	rows, err := q.db.Query(ctx, referenciablesPropias,
+		arg.UsuarioID,
+		arg.Excluir,
+		arg.Patron,
+		arg.Limite,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ReferenciablesPropiasRow
+	for rows.Next() {
+		var i ReferenciablesPropiasRow
+		if err := rows.Scan(&i.ID, &i.Nombre, &i.UsuarioID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const referenciablesTodas = `-- name: ReferenciablesTodas :many
+SELECT id, nombre, usuario_id
+FROM recetas
+WHERE eliminado_en IS NULL
+  AND nombre_busqueda LIKE '%' || normalizar($1::text) || '%'
+  AND (visibilidad = 'publica' OR usuario_id = $2)
+  AND id <> $3
+ORDER BY (usuario_id = $2) DESC, similarity(nombre_busqueda, normalizar($1::text)) DESC, nombre_busqueda, id
+LIMIT $4
+`
+
+type ReferenciablesTodasParams struct {
+	Patron    string
+	UsuarioID uuid.UUID
+	Excluir   uuid.UUID
+	Limite    int32
+}
+
+type ReferenciablesTodasRow struct {
+	ID        uuid.UUID
+	Nombre    string
+	UsuarioID uuid.UUID
+}
+
+// Autocompletado de [[ con q de 3+ caracteres: mías y públicas, con el índice trigram
+// recetas_nombre_trgm. Mías primero, después por parecido del nombre.
+func (q *Queries) ReferenciablesTodas(ctx context.Context, arg ReferenciablesTodasParams) ([]ReferenciablesTodasRow, error) {
+	rows, err := q.db.Query(ctx, referenciablesTodas,
+		arg.Patron,
+		arg.UsuarioID,
+		arg.Excluir,
+		arg.Limite,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ReferenciablesTodasRow
+	for rows.Next() {
+		var i ReferenciablesTodasRow
+		if err := rows.Scan(&i.ID, &i.Nombre, &i.UsuarioID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const referenciasGuardadas = `-- name: ReferenciasGuardadas :many
+SELECT referenciada_id FROM receta_referencias WHERE receta_id = $1
+`
+
+func (q *Queries) ReferenciasGuardadas(ctx context.Context, recetaID uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, referenciasGuardadas, recetaID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var referenciada_id uuid.UUID
+		if err := rows.Scan(&referenciada_id); err != nil {
+			return nil, err
+		}
+		items = append(items, referenciada_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const tagsDeUsuario = `-- name: TagsDeUsuario :many
 SELECT t.tag::text AS tag
 FROM recetas r, unnest(r.tags) AS t (tag)
@@ -297,6 +511,148 @@ func (q *Queries) TagsDeUsuario(ctx context.Context, arg TagsDeUsuarioParams) ([
 			return nil, err
 		}
 		items = append(items, tag)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const usadaEnPagina = `-- name: UsadaEnPagina :many
+SELECT r.id, r.nombre, r.usuario_id
+FROM receta_referencias rr
+JOIN recetas r ON r.id = rr.receta_id
+WHERE rr.referenciada_id = $1
+  AND rr.receta_id < $2::uuid
+  AND r.eliminado_en IS NULL
+  AND (r.visibilidad = 'publica' OR r.usuario_id = $3)
+ORDER BY rr.receta_id DESC
+LIMIT $4
+`
+
+type UsadaEnPaginaParams struct {
+	ReferenciadaID uuid.UUID
+	CursorID       uuid.UUID
+	Viewer         uuid.UUID
+	Limite         int32
+}
+
+type UsadaEnPaginaRow struct {
+	ID        uuid.UUID
+	Nombre    string
+	UsuarioID uuid.UUID
+}
+
+// "Usada en": recetas visibles para el viewer que referencian a @referenciada_id,
+// de la más nueva a la más vieja (UUIDv7), keyset con el índice receta_referencias_referenciada.
+func (q *Queries) UsadaEnPagina(ctx context.Context, arg UsadaEnPaginaParams) ([]UsadaEnPaginaRow, error) {
+	rows, err := q.db.Query(ctx, usadaEnPagina,
+		arg.ReferenciadaID,
+		arg.CursorID,
+		arg.Viewer,
+		arg.Limite,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []UsadaEnPaginaRow
+	for rows.Next() {
+		var i UsadaEnPaginaRow
+		if err := rows.Scan(&i.ID, &i.Nombre, &i.UsuarioID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const usadaEnVisibles = `-- name: UsadaEnVisibles :many
+SELECT r.id, r.nombre
+FROM receta_referencias rr
+JOIN recetas r ON r.id = rr.receta_id
+WHERE rr.referenciada_id = $1
+  AND r.eliminado_en IS NULL
+  AND r.usuario_id <> $2
+  AND (r.visibilidad = 'publica' OR r.usuario_id = $3)
+ORDER BY rr.receta_id DESC
+LIMIT $4
+`
+
+type UsadaEnVisiblesParams struct {
+	ReferenciadaID uuid.UUID
+	ExcluirUsuario uuid.UUID
+	Viewer         uuid.UUID
+	Limite         int32
+}
+
+type UsadaEnVisiblesRow struct {
+	ID     uuid.UUID
+	Nombre string
+}
+
+// Las primeras (más nuevas) de ContarUsadaEn que el viewer puede ver, para el 409 receta_en_uso.
+func (q *Queries) UsadaEnVisibles(ctx context.Context, arg UsadaEnVisiblesParams) ([]UsadaEnVisiblesRow, error) {
+	rows, err := q.db.Query(ctx, usadaEnVisibles,
+		arg.ReferenciadaID,
+		arg.ExcluirUsuario,
+		arg.Viewer,
+		arg.Limite,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []UsadaEnVisiblesRow
+	for rows.Next() {
+		var i UsadaEnVisiblesRow
+		if err := rows.Scan(&i.ID, &i.Nombre); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const visiblesPara = `-- name: VisiblesPara :many
+SELECT id, nombre
+FROM recetas
+WHERE id = ANY ($1::uuid[])
+  AND eliminado_en IS NULL
+  AND (visibilidad = 'publica' OR usuario_id = $2)
+`
+
+type VisiblesParaParams struct {
+	Ids    []uuid.UUID
+	Viewer uuid.UUID
+}
+
+type VisiblesParaRow struct {
+	ID     uuid.UUID
+	Nombre string
+}
+
+// De los ids pedidos, los que el viewer puede ver (propios o públicos, no borrados).
+// Sin sesión, viewer = uuid nulo (ninguna receta es de ese usuario).
+func (q *Queries) VisiblesPara(ctx context.Context, arg VisiblesParaParams) ([]VisiblesParaRow, error) {
+	rows, err := q.db.Query(ctx, visiblesPara, arg.Ids, arg.Viewer)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []VisiblesParaRow
+	for rows.Next() {
+		var i VisiblesParaRow
+		if err := rows.Scan(&i.ID, &i.Nombre); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

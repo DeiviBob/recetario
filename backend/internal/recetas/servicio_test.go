@@ -41,6 +41,18 @@ func (a *autores) NickDe(_ context.Context, id uuid.UUID) (string, error) {
 	return "", errors.New("autor desconocido")
 }
 
+func (a *autores) NicksDe(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]string, error) {
+	out := map[uuid.UUID]string{}
+	for _, id := range ids {
+		n, err := a.NickDe(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		out[id] = n
+	}
+	return out, nil
+}
+
 type entorno struct {
 	pool    *pgxpool.Pool
 	svc     *recetas.Servicio
@@ -271,10 +283,10 @@ func TestOtroUsuario_PrivadaAjena(t *testing.T) {
 	if _, err := e.svc.Actualizar(ctx, otro, true, r.ID, 1, ejemploSpec()); !errors.Is(err, recetas.ErrNoEncontrada) {
 		t.Errorf("editar privada ajena: %v", err)
 	}
-	if _, err := e.svc.CambiarVisibilidad(ctx, otro, true, r.ID, 1, recetas.Publica); !errors.Is(err, recetas.ErrNoEncontrada) {
+	if _, err := e.svc.CambiarVisibilidad(ctx, otro, true, r.ID, 1, recetas.Publica, false); !errors.Is(err, recetas.ErrNoEncontrada) {
 		t.Errorf("visibilidad de privada ajena: %v", err)
 	}
-	if err := e.svc.Eliminar(ctx, otro, true, r.ID); !errors.Is(err, recetas.ErrNoEncontrada) {
+	if err := e.svc.Eliminar(ctx, otro, true, r.ID, false); !errors.Is(err, recetas.ErrNoEncontrada) {
 		t.Errorf("borrar privada ajena: %v", err)
 	}
 	// Sigue intacta.
@@ -291,7 +303,7 @@ func TestOtroUsuario_PublicaAjena(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pub, err := e.svc.CambiarVisibilidad(ctx, duenio, true, r.ID, 1, recetas.Publica)
+	pub, err := e.svc.CambiarVisibilidad(ctx, duenio, true, r.ID, 1, recetas.Publica, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -308,10 +320,10 @@ func TestOtroUsuario_PublicaAjena(t *testing.T) {
 	if _, err := e.svc.Actualizar(ctx, otro, true, r.ID, 2, ejemploSpec()); !errors.Is(err, recetas.ErrSinPermiso) {
 		t.Errorf("editar pública ajena: %v", err)
 	}
-	if _, err := e.svc.CambiarVisibilidad(ctx, otro, true, r.ID, 2, recetas.Privada); !errors.Is(err, recetas.ErrSinPermiso) {
+	if _, err := e.svc.CambiarVisibilidad(ctx, otro, true, r.ID, 2, recetas.Privada, false); !errors.Is(err, recetas.ErrSinPermiso) {
 		t.Errorf("visibilidad de pública ajena: %v", err)
 	}
-	if err := e.svc.Eliminar(ctx, otro, true, r.ID); !errors.Is(err, recetas.ErrSinPermiso) {
+	if err := e.svc.Eliminar(ctx, otro, true, r.ID, false); !errors.Is(err, recetas.ErrSinPermiso) {
 		t.Errorf("borrar pública ajena: %v", err)
 	}
 }
@@ -324,10 +336,10 @@ func TestCambiarVisibilidad_ValidaYVersion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.svc.CambiarVisibilidad(ctx, yo, true, r.ID, 1, "secreta"); codigosValidacion(t, err)["visibilidad"] != "visibilidad_invalida" {
+	if _, err := e.svc.CambiarVisibilidad(ctx, yo, true, r.ID, 1, "secreta", false); codigosValidacion(t, err)["visibilidad"] != "visibilidad_invalida" {
 		t.Errorf("visibilidad inválida: %v", err)
 	}
-	if _, err := e.svc.CambiarVisibilidad(ctx, yo, true, r.ID, 7, recetas.Publica); !errors.Is(err, recetas.ErrConflictoVersion) {
+	if _, err := e.svc.CambiarVisibilidad(ctx, yo, true, r.ID, 7, recetas.Publica, false); !errors.Is(err, recetas.ErrConflictoVersion) {
 		t.Errorf("versión vieja: %v", err)
 	}
 }
@@ -340,13 +352,13 @@ func TestEliminar(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := e.svc.Eliminar(ctx, yo, true, r.ID); err != nil {
+	if err := e.svc.Eliminar(ctx, yo, true, r.ID, false); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.svc.Obtener(ctx, yo, true, r.ID, nil); !errors.Is(err, recetas.ErrNoEncontrada) {
 		t.Errorf("leer borrada: %v", err)
 	}
-	if err := e.svc.Eliminar(ctx, yo, true, r.ID); !errors.Is(err, recetas.ErrNoEncontrada) {
+	if err := e.svc.Eliminar(ctx, yo, true, r.ID, false); !errors.Is(err, recetas.ErrNoEncontrada) {
 		t.Errorf("borrar dos veces: %v", err)
 	}
 	var eliminado *time.Time
@@ -428,7 +440,7 @@ func TestMisTags(t *testing.T) {
 	crear(yo, "salsa", "sopa")
 	borrada := crear(yo, "sabayón")
 	crear(otro, "sandía")
-	if err := e.svc.Eliminar(ctx, yo, true, borrada); err != nil {
+	if err := e.svc.Eliminar(ctx, yo, true, borrada, false); err != nil {
 		t.Fatal(err)
 	}
 

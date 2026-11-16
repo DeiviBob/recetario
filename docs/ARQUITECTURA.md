@@ -109,9 +109,10 @@ recetas (
 receta_referencias (                         -- derivado de [[id|texto]] (spec §2)
   receta_id      uuid → recetas,
   referenciada_id uuid,                      -- sin FK: puede apuntar a una borrada (R7/R8)
-  PRIMARY KEY (receta_id, referenciada_id)
+  PRIMARY KEY (receta_id, referenciada_id),  -- también sirve para cada salto del ciclo (R6)
+  CHECK (receta_id <> referenciada_id)       -- R5
 )
--- índice (referenciada_id) para "Usada en"
+-- índice (referenciada_id, receta_id) para "Usada en" (keyset por receta_id) y R7
 
 colecciones (
   id uuid PK, usuario_id uuid → usuarios, nombre text NOT NULL, descripcion text NULL,
@@ -206,20 +207,26 @@ evita joins y escrituras de N filas por guardado. Lo que se necesita buscar
 2. Normalizar: tags (§3 del spec), cantidades (`"½"`, `"1/2"`, `"1,5"` → número;
    lo hace el front, el back valida R2), recortar espacios, reasignar `orden` 0..n-1.
 3. Validar R1, R2, R5, R9 (máx 10 fotos), R10 (máx 20 tags, 30 caracteres).
-4. Parsear referencias `[[id|texto]]` en pasos, notas y observaciones.
-   Cada id debe ser una receta visible para el autor (propia o pública) — si no,
-   error `referencia_invalida` con el id. R5: no puede ser la propia receta.
+4. Parsear referencias `[[id|texto]]` en notas, pasos y observaciones (hasta 50
+   recetas distintas → `demasiadas_referencias`). Cada id **nuevo** (que no estaba
+   en el guardado anterior) debe ser una receta visible para el autor (propia o
+   pública) — si no, `422 referencia_invalida` en el campo del texto con `ref` = el id.
+   Los que ya estaban y dejaron de ser visibles se aceptan (§13.14).
+   R5: no puede ser la propia receta (`referencia_propia`).
 5. Detectar ciclos (R6) con CTE recursiva sobre `receta_referencias` (profundidad
-   máx. 10). Si hay ciclo → se guarda igual y la respuesta trae
-   `avisos: [{codigo: "ciclo_referencias", recetas: [...]}]`.
+   máx. 10 saltos, hasta 5000 caminos explorados en anchura; una borrada no continúa
+   el camino). Si hay ciclo → se guarda igual y la respuesta trae
+   `avisos: [{codigo: "ciclo_referencias", recetas: [{id, nombre}], ocultas}]`: el
+   camino más corto, solo con las recetas que el autor puede ver (§13.15).
 6. Calcular columnas de búsqueda.
 7. `UPDATE … WHERE id=$1 AND version=$2` → si 0 filas: `409 conflicto_version`
    con la versión actual en el cuerpo (R13). Reescribir `receta_referencias`.
 8. Asociar media nueva; desasociar fotos quitadas (limpieza diferida).
 
 **Lectura**: `GET /recetas/{id}` devuelve la receta + `autor: {nick}` +
-`referenciasResueltas: {id: {nombre, disponible}}` para que el front pinte
-`[[id|texto]]` como enlace o como "receta no disponible" (R8) sin pedir nada más.
+`referencias` (ids en orden de aparición) + `referenciasResueltas: {id: {disponible, nombre?}}`
+para que el front pinte `[[id|texto]]` como enlace o como "receta no disponible" (R8) sin
+pedir nada más. Si quien mira no la puede ver, solo `{disponible: false}`: sin nombre.
 Si el que mira no puede ver la receta → `404` (no `403`, para no filtrar existencia).
 
 **Tags** (§3 del spec, casos en `testdata/compartido/tags.json`): se quitan los
@@ -233,9 +240,19 @@ normalizar. Se mantiene el orden de carga.
 **Referencias** (§2 del spec, casos en `testdata/compartido/referencias.json`):
 patrón `[[<uuid>|<texto>]]`. El texto es obligatorio, se recorta, va de 1 a 100
 caracteres y no puede contener `|`, `[` ni `]`. El uuid se pasa a minúsculas.
-Lo que no cumple el patrón queda como texto común, sin error. El parser
-devuelve los segmentos (texto y referencia) para que el front los pinte, y la
-lista de ids sin repetir en orden de aparición.
+Lo que no cumple el patrón queda como texto común, sin error (también el uuid nulo).
+El recorte es el de `strings.TrimSpace` de Go (en TS con la misma clase de espacios:
+U+FEFF no es espacio). El parser devuelve los segmentos (texto y referencia) para
+que el front los pinte, y la lista de ids sin repetir en orden de aparición.
+Implementaciones: `recetas/dominio_referencias.go` y `shared/reglas/referencias.ts`.
+
+**"Usada en"**: `GET /recetas/{id}/usada-en?cursor=&limite=` → recetas que quien mira
+puede ver que la usan, de la más nueva a la más vieja (keyset por `receta_id`, UUIDv7).
+Si no puede ver la receta → 404.
+
+**Autocompletado de `[[`** (provisorio hasta la Fase 5): `GET /recetas/referenciables?q=&excluir=`
+→ hasta 10 por nombre (sin tildes, coincidencia parcial). `q` < 3 caracteres: solo las
+propias (índice por usuario); desde 3: propias y públicas con el índice trigram, propias primero.
 
 **Escalado** (§5 del spec): `GET /recetas/{id}?porciones=N` devuelve
 `porcionesElegidas` y, por ingrediente, `cantidad` (la **guardada**, no cambia),
@@ -288,13 +305,15 @@ rodajas, latas, paquetes, sobres, atados, puñados.
 7. Siempre: coma decimal, sin ceros sobrantes (`2,0` → `2`), sin separador
    de miles, redondeo "mitad hacia arriba".
 
-**Borrado** (R7): `DELETE /recetas/{id}`. Si otras recetas la usan y no viene
-`?confirmar=true` → `409 receta_en_uso` con la lista de recetas que la usan
-(solo las que el usuario puede ver; las demás se cuentan). Con confirmación →
-soft delete.
+**Borrado** (R7): `DELETE /recetas/{id}`. Si otras recetas (no borradas) la usan y no
+viene `?confirmar=true` → `409 receta_en_uso` con `detalle: {usadaEn, visibles, ocultas}`:
+hasta 20 de las que el dueño puede ver, cuántas ve en total y cuántas no. Con
+confirmación → soft delete; las referencias quedan como "no disponible".
 
 **Visibilidad**: `PUT /recetas/{id}/visibilidad`. Pasar de pública a privada
-hace que en colecciones y referencias de otros aparezca "no disponible".
+hace que en colecciones y referencias de otros aparezca "no disponible". Si la usan
+recetas **de otras personas** y no viene `?confirmar=true` → el mismo `409 receta_en_uso`
+(§13.16). Orden: dueño → visibilidad válida → `version` (409 `conflicto_version`) → en uso.
 
 **Copia** (`basadaEn`): `POST /recetas/{id}/copias` crea una receta privada del
 usuario actual con el contenido de la original (si es visible) y
@@ -402,7 +421,8 @@ Prefijo `/api/v1`. Autenticación por cookie salvo donde se indica "público".
 | `GET /mis/tags?prefijo=` | Sugerencias de tags |
 | `POST /recetas` · `GET/PUT/DELETE /recetas/{id}` | CRUD (`GET` acepta `?porciones=N`; `GET` público si la receta es pública) |
 | `PUT /recetas/{id}/visibilidad` | Privada / pública |
-| `GET /recetas/{id}/usada-en` | Recetas visibles que la referencian |
+| `GET /recetas/{id}/usada-en` | Recetas visibles que la referencian (cursor) |
+| `GET /recetas/referenciables?q=&excluir=` | Autocompletado de `[[` (provisorio hasta la Fase 5) |
 | `POST /recetas/{id}/copias` | Copia propia (basadaEn) |
 | `GET /buscar/recetas?q=&pagina=` (público) · `GET /buscar/usuarios?q=` (público) | Búsqueda |
 | `GET /mis/colecciones` · `POST /colecciones` · `GET/PUT/DELETE /colecciones/{id}` | Colecciones |
@@ -427,9 +447,10 @@ sqlc, goose y oapi-codegen se registran como `go tool` en un módulo aparte
 `application/problem+json`:
 ```json
 { "type": "about:blank", "title": "La receta está en uso", "status": 409,
-  "codigo": "receta_en_uso", "detalle": { "usadaEn": [{"id":"…","nombre":"…"}], "ocultas": 2 } }
+  "codigo": "receta_en_uso", "detalle": { "usadaEn": [{"id":"…","nombre":"…"}], "visibles": 1, "ocultas": 2 } }
 ```
 Validación: `422` con `codigo: "validacion"` y `errores: [{campo: "ingredientes[2].cantidad", codigo: "cantidad_invalida"}]`.
+Los errores de referencias suman `ref` (el id): `{campo: "pasos[1].texto", codigo: "referencia_invalida", ref: "…"}`.
 Los headers extra de un error (ej. `Retry-After`) van en `Problema.Encabezados`, no en el cuerpo.
 
 ## 12. Frontend
@@ -451,7 +472,13 @@ Editor:
 - Ingredientes y pasos con agregar / quitar / subir / bajar (sin drag & drop en el MVP).
 - Campo cantidad acepta `½`, `1/2`, `1 1/2`, `1,5`, `1.5` → número (`shared/reglas/cantidad.ts`).
 - Al escribir `[[` en paso, nota u observación: buscador de recetas (mías + públicas)
-  que inserta `[[id|nombre]]`. En modo lectura se muestra solo el texto visible.
+  que inserta `[[id|nombre]]` (flechas, Enter/Tab, Escape; el campo conserva su rol de
+  texto con `aria-activedescendant`). Debajo del campo: "Usa: …". En modo lectura se
+  muestra solo el texto visible: enlace, o el texto + "(receta no disponible)".
+- El aviso de ciclo (R6) llega en la respuesta del guardado y el detalle lo muestra una vez
+  (viaja en el state de la navegación).
+- 409 `receta_en_uso` al borrar o al pasar a privada: diálogo con la lista y "Borrar igual" /
+  "Hacerla privada igual" (reenvía con `?confirmar=true`).
 - Tags tipo "chips" con sugerencias de `/mis/tags`.
 - Si `PUT` devuelve `409 conflicto_version`: avisar y ofrecer **recargar** (se pierden
   los cambios locales) o **guardar igual** (reenvía con `detalle.versionActual` y pisa
@@ -481,6 +508,18 @@ Editor:
     pública). Privada ajena, borrada o inexistente → `404` como en la lectura.
 13. **Cantidad sin unidad** (`3` huevos, `unidad: null`) se muestra como conteo sin texto
     (`"1 ½"`), igual que `unidad`. Casos agregados a `testdata/compartido/escalado.json`.
+14. **Referencias viejas que dejaron de ser visibles se aceptan al volver a guardar**: §13.8
+    se aplica solo a los ids **nuevos** (los que no estaban en `receta_referencias`). Si no,
+    el autor de la salsa crema no podría guardar ningún cambio cuando la bechamel ajena
+    pasa a privada o se borra. Decisión confirmada.
+15. **"Receta no disponible" conserva el texto del autor**: se ve `bechamel (receta no
+    disponible)`, sin enlace. "bechamel" lo escribió el autor de la receta que referencia;
+    de la receta oculta no se muestra nada. En el aviso de ciclo, las recetas del camino
+    que el autor no puede ver no se nombran: se cuentan en `ocultas`. Decisión confirmada.
+16. **Pasar a privada también pide confirmación** si la usan recetas de otras personas:
+    `PUT /recetas/{id}/visibilidad` sin `?confirmar=true` → `409 receta_en_uso` con el mismo
+    detalle que R7. Las recetas propias no cuentan (el dueño la sigue viendo). Agregado
+    acordado en la Fase 3.
 
 ## 14. Pendientes / a decidir más adelante
 
@@ -515,7 +554,7 @@ Editor:
   - Los ítems conservan el `id` que mandan (UUID, sin repetir → `id_repetido`); los nuevos
     reciben UUIDv7. `orden` lo reasigna el servidor por posición.
   - Cambiar la visibilidad usa `version` y la sube, igual que una edición.
-  - `DELETE /recetas/{id}` no lleva `version` (no hay cuerpo). `409 receta_en_uso` y `?confirmar` llegan en la Fase 3.
+  - `DELETE /recetas/{id}` no lleva `version` (no hay cuerpo). `409 receta_en_uso` y `?confirmar` llegaron en la Fase 3 (§5).
   - `GET /mis/recetas` solo pagina por cursor (`limite` 1–50, por defecto 20); `q` y `tag` son de la Fase 5.
     La primera página usa un cursor "infinito" (`9999-12-31`, `uuid` máximo) para que la
     query no tenga `OR` y el índice acote el rango. Editar una receta mientras se pagina puede
@@ -527,3 +566,25 @@ Editor:
   - El indicador de salud de la Fase 0 pasó al pie de la página; `/` es "Mis recetas".
   - e2e: `make test-e2e` recrea la base `recetario_e2e` y levanta una API (:8081) y un Vite (:5174)
     propios; nunca reutiliza una API abierta (la de dev apunta a la base de desarrollo).
+- **Fase 3 — decisiones tomadas sobre dudas del doc** (revisar si algo cambia):
+  - Tope de **50 recetas distintas** referenciadas por receta (`demasiadas_referencias`, campo
+    `referencias`): el spec no fija uno y acota el recorrido de ciclos.
+  - R5 al crear no puede pasar (el id lo genera el servidor): una referencia a un id que todavía
+    no existe es `referencia_invalida`. `referencia_propia` aplica al editar.
+  - Ciclos: profundidad máx. 10 saltos y hasta 5000 caminos explorados. Si el tope se agota sin
+    encontrar ciclo, no hay aviso (es un aviso, no bloquea). Dos guardados simultáneos (A→B y
+    B→A en transacciones distintas) pueden no ver el ciclo: se acepta.
+  - Una receta borrada no continúa un ciclo. Sus filas de `receta_referencias` quedan (se filtran
+    con `eliminado_en`); las que apuntan a ella se muestran como "no disponible".
+  - `409 receta_en_uso` lista hasta 20 (`usadaEn`) + `visibles` (total visible) + `ocultas`.
+    "Usada en" se pagina por cursor (un caldo base público puede tener miles).
+  - Sin backfill de `receta_referencias` para recetas de la Fase 2 (no hay datos reales): se
+    recalcula en el próximo guardado.
+  - El nick del autor en "Usada en" y en el autocompletado sale de `usuarios.NicksDe` (una
+    consulta por página, sin N+1).
+  - El autocompletado de `[[` usa `GET /recetas/referenciables` hasta la búsqueda de la Fase 5.
+    Con `q` < 3 caracteres solo busca en las propias porque el índice trigram no sirve para
+    menos de 3.
+  - `EXPLAIN ANALYZE` del conteo de R7 con un caldo que usan 5000 de ~42k recetas: Seq Scan
+    sobre `recetas` + Hash Join (5,8 ms), porque son el 12 % de la tabla. Con más volumen el
+    planner pasa a nested loop por PK; revisar con `make seed` en la Fase 5.

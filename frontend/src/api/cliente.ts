@@ -19,6 +19,11 @@ export type RecetaEntrada = components["schemas"]["RecetaEntrada"];
 export type ResumenReceta = components["schemas"]["ResumenReceta"];
 export type PaginaRecetas = components["schemas"]["PaginaRecetas"];
 export type Visibilidad = components["schemas"]["Visibilidad"];
+export type Aviso = components["schemas"]["Aviso"];
+export type RecetaEnlace = components["schemas"]["RecetaEnlace"];
+export type ReferenciaResuelta = components["schemas"]["ReferenciaResuelta"];
+export type PaginaUsadaEn = components["schemas"]["PaginaUsadaEn"];
+export type Referenciable = components["schemas"]["Referenciable"];
 
 /** Error con el problem+json del backend. El front decide el mensaje por `codigo`. */
 export class ErrorDeApi extends Error {

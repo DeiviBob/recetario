@@ -21,6 +21,12 @@ type Cuenta struct {
 	PasswordHash string
 }
 
+// Autor es el nick de un usuario y si su cuenta está eliminada.
+type Autor struct {
+	Nick      Nick
+	Eliminado bool
+}
+
 // Sesion es una fila de sesiones. El token nunca se guarda: solo su hash.
 type Sesion struct {
 	TokenHash   []byte
@@ -39,6 +45,8 @@ type Repositorio interface {
 	UsuarioPorID(ctx context.Context, id uuid.UUID) (Usuario, error)
 	// AutorPorID encuentra también cuentas eliminadas; eliminado indica si lo está.
 	AutorPorID(ctx context.Context, id uuid.UUID) (nick Nick, eliminado bool, err error)
+	// AutoresPorIDs es AutorPorID para varios; los ids que no existen no aparecen.
+	AutoresPorIDs(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]Autor, error)
 
 	CrearSesion(ctx context.Context, s Sesion) error
 	// SesionVigente devuelve ErrNoEncontrado si no existe, venció, pasó el tope

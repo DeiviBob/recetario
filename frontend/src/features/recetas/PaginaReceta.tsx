@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Link, useNavigate, useParams } from "react-router";
+import { Link, useLocation, useNavigate, useParams } from "react-router";
 
 import type { Receta } from "../../api/cliente";
 import { mostrarNick } from "../../shared/reglas/nick";
@@ -8,9 +8,14 @@ import { mostrarTag } from "../../shared/reglas/tags";
 import { claseBotonSecundario } from "../../shared/ui/estilos";
 import { useYo } from "../auth/useYo";
 import { useCambiarVisibilidad, useEliminarReceta, useReceta } from "./api";
+import { DialogoEnUso } from "./DialogoEnUso";
+import { detalleEnUso } from "./enUso";
 import { Cargando, ErrorReceta } from "./Estados";
 import { mensajeDeError } from "./mensajes";
+import { avisosDelEstado } from "./avisos";
+import { AvisoCiclo, EstaRecetaUsa, UsadaEn } from "./Referencias";
 import { SelectorPorciones } from "./SelectorPorciones";
+import { TextoConReferencias } from "./TextoConReferencias";
 import { EtiquetaVisibilidad } from "./Visibilidad";
 
 function Acciones({ receta }: { receta: Receta }) {
@@ -18,7 +23,20 @@ function Acciones({ receta }: { receta: Receta }) {
   const visibilidad = useCambiarVisibilidad(receta.id);
   const eliminar = useEliminarReceta(receta.id);
   const publica = receta.visibilidad === "publica";
-  const error = visibilidad.error ?? eliminar.error;
+  // 409 receta_en_uso: se pide confirmación con el diálogo (R7 y al pasar a privada).
+  const enUsoBorrar = detalleEnUso(eliminar.error);
+  const enUsoPrivada = detalleEnUso(visibilidad.error);
+  const error = (enUsoPrivada ? null : visibilidad.error) ?? (enUsoBorrar ? null : eliminar.error);
+  const borrar = (confirmar: boolean) => {
+    eliminar.mutate({ confirmar }, {
+      onSuccess: () => {
+        void navegar("/", { replace: true });
+      },
+    });
+  };
+  const cambiarVisibilidad = (confirmar: boolean) => {
+    visibilidad.mutate({ visibilidad: publica ? "privada" : "publica", version: receta.version, confirmar });
+  };
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap gap-2">
@@ -26,19 +44,13 @@ function Acciones({ receta }: { receta: Receta }) {
           Editar
         </Link>
         <button type="button" className={claseBotonSecundario} disabled={visibilidad.isPending}
-          onClick={() => {
-            visibilidad.mutate({ visibilidad: publica ? "privada" : "publica", version: receta.version });
-          }}>
+          onClick={() => { cambiarVisibilidad(false); }}>
           {publica ? "Hacer privada" : "Hacer pública"}
         </button>
         <button type="button" className={`${claseBotonSecundario} text-red-700`} disabled={eliminar.isPending}
           onClick={() => {
             if (!window.confirm(`¿Borrar «${receta.nombre}»? No se puede deshacer.`)) return;
-            eliminar.mutate(undefined, {
-              onSuccess: () => {
-                void navegar("/", { replace: true });
-              },
-            });
+            borrar(false);
           }}>
           Borrar
         </button>
@@ -49,14 +61,29 @@ function Acciones({ receta }: { receta: Receta }) {
           {visibilidad.error ? " Recargá la página para ver la última versión." : ""}
         </p>
       )}
+      {enUsoBorrar && (
+        <DialogoEnUso accion="borrar" nombre={receta.nombre} detalle={enUsoBorrar} ocupado={eliminar.isPending}
+          onCancelar={() => { eliminar.reset(); }}
+          onConfirmar={() => { borrar(true); }} />
+      )}
+      {enUsoPrivada && (
+        <DialogoEnUso accion="privada" nombre={receta.nombre} detalle={enUsoPrivada} ocupado={visibilidad.isPending}
+          onCancelar={() => { visibilidad.reset(); }}
+          onConfirmar={() => { cambiarVisibilidad(true); }} />
+      )}
     </div>
   );
 }
 
 function Detalle({ receta, esMia }: { receta: Receta; esMia: boolean }) {
   const [elegidas, setElegidas] = useState(receta.porcionesBase);
+  const avisos = avisosDelEstado(useLocation().state);
+  const resueltas = receta.referenciasResueltas;
   return (
     <article className="space-y-6">
+      {avisos.map((a, i) => (
+        <AvisoCiclo key={i} aviso={a} />
+      ))}
       <header className="space-y-2">
         <div className="flex flex-wrap items-center gap-3">
           <h1 className="text-3xl font-semibold">{receta.nombre}</h1>
@@ -96,7 +123,12 @@ function Detalle({ receta, esMia }: { receta: Receta; esMia: boolean }) {
                 <li key={ing.id} data-testid="ingrediente">
                   {cantidad && <span className="font-semibold">{cantidad} </span>}
                   <span>{ing.nombre}</span>
-                  {ing.nota && <span className="text-stone-500"> — {ing.nota}</span>}
+                  {ing.nota && (
+                    <span className="text-stone-500">
+                      {" — "}
+                      <TextoConReferencias texto={ing.nota} resueltas={resueltas} />
+                    </span>
+                  )}
                 </li>
               );
             })}
@@ -113,7 +145,9 @@ function Detalle({ receta, esMia }: { receta: Receta; esMia: boolean }) {
         ) : (
           <ol className="list-decimal space-y-2 pl-6">
             {receta.pasos.map((p) => (
-              <li key={p.id}>{p.texto}</li>
+              <li key={p.id} className="whitespace-pre-line">
+                <TextoConReferencias texto={p.texto} resueltas={resueltas} />
+              </li>
             ))}
           </ol>
         )}
@@ -126,11 +160,16 @@ function Detalle({ receta, esMia }: { receta: Receta; esMia: boolean }) {
           </h2>
           <ul className="list-disc space-y-1 pl-6">
             {receta.observaciones.map((o) => (
-              <li key={o.id}>{o.texto}</li>
+              <li key={o.id} className="whitespace-pre-line">
+                <TextoConReferencias texto={o.texto} resueltas={resueltas} />
+              </li>
             ))}
           </ul>
         </section>
       )}
+
+      <EstaRecetaUsa receta={receta} />
+      <UsadaEn id={receta.id} />
     </article>
   );
 }

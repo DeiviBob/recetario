@@ -39,6 +39,9 @@ function ejemplo(cambios: Partial<Receta> = {}): Receta {
     observaciones: [{ id: "0193f0a2-0000-7000-8000-0000000000c1", texto: "Va muy bien con pastas rellenas." }],
     fotos: [],
     tags: ["salsa", "crema", "pastas"],
+    referencias: [],
+    referenciasResueltas: {},
+    avisos: [],
     creadaEn: "2026-11-16T10:00:00Z",
     actualizadaEn: "2026-11-16T10:00:00Z",
     version: 1,
@@ -48,6 +51,11 @@ function ejemplo(cambios: Partial<Receta> = {}): Receta {
 
 const CON_SESION = { status: 200, cuerpo: YO };
 const VACIA = { status: 200, cuerpo: { recetas: [], siguienteCursor: null } };
+
+/** apiFalsa + "Usada en" vacío para la receta de ejemplo (el detalle siempre lo pide). */
+function apiRecetas(respuestas: Parameters<typeof apiFalsa>[0]) {
+  return apiFalsa({ [`GET /recetas/${ID}/usada-en`]: VACIA, ...respuestas });
+}
 
 function resumen(n: number) {
   return {
@@ -62,14 +70,14 @@ function resumen(n: number) {
 
 describe("mis recetas", () => {
   it("muestra el estado vacío con un enlace para crear", async () => {
-    apiFalsa({ "GET /auth/yo": CON_SESION, "GET /mis/recetas": VACIA });
+    apiRecetas({ "GET /auth/yo": CON_SESION, "GET /mis/recetas": VACIA });
     renderizarApp("/");
     expect(await screen.findByText("Todavía no tenés recetas.")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Crear tu primera receta" })).toHaveAttribute("href", "/recetas/nueva");
   });
 
   it("lista y pagina con el cursor", async () => {
-    const llamadas = apiFalsa({
+    const llamadas = apiRecetas({
       "GET /auth/yo": CON_SESION,
       "GET /mis/recetas": (req) => {
         const cursor = new URL(req.url).searchParams.get("cursor");
@@ -88,7 +96,7 @@ describe("mis recetas", () => {
   });
 
   it("muestra un error con reintentar", async () => {
-    apiFalsa({ "GET /auth/yo": CON_SESION, "GET /mis/recetas": problema(503, "servicio_no_disponible") });
+    apiRecetas({ "GET /auth/yo": CON_SESION, "GET /mis/recetas": problema(503, "servicio_no_disponible") });
     renderizarApp("/");
     const alerta = await screen.findByRole("alert");
     expect(alerta).toHaveTextContent("No pudimos conectar");
@@ -98,7 +106,7 @@ describe("mis recetas", () => {
 
 describe("detalle", () => {
   it("escala con − / + sin pedir nada al servidor", async () => {
-    const llamadas = apiFalsa({ "GET /auth/yo": CON_SESION, [`GET /recetas/${ID}`]: { status: 200, cuerpo: ejemplo() } });
+    const llamadas = apiRecetas({ "GET /auth/yo": CON_SESION, [`GET /recetas/${ID}`]: { status: 200, cuerpo: ejemplo() } });
     renderizarApp(`/recetas/${ID}`);
     expect(await screen.findByRole("heading", { name: "Salsa crema" })).toBeInTheDocument();
     const textos = () => screen.getAllByTestId("ingrediente").map((li) => li.textContent);
@@ -120,30 +128,30 @@ describe("detalle", () => {
     expect(screen.getByTestId("porciones")).toHaveTextContent("4");
     expect(screen.getByText("#salsa")).toBeInTheDocument();
     expect(screen.getByText("por @david_93")).toBeInTheDocument();
-    expect(llamadas.filter((l) => l.clave.startsWith("GET /recetas"))).toHaveLength(1);
+    expect(llamadas.filter((l) => l.clave === `GET /recetas/${ID}`)).toHaveLength(1);
   });
 
   it("no baja de 1 porción", async () => {
-    apiFalsa({ "GET /auth/yo": CON_SESION, [`GET /recetas/${ID}`]: { status: 200, cuerpo: ejemplo({ porcionesBase: 1 }) } });
+    apiRecetas({ "GET /auth/yo": CON_SESION, [`GET /recetas/${ID}`]: { status: 200, cuerpo: ejemplo({ porcionesBase: 1 }) } });
     renderizarApp(`/recetas/${ID}`);
     expect(await screen.findByRole("button", { name: "Menos porciones" })).toBeDisabled();
   });
 
   it("404 → no disponible, sin datos", async () => {
-    apiFalsa({ "GET /auth/yo": CON_SESION, [`GET /recetas/${ID}`]: problema(404, "no_encontrado") });
+    apiRecetas({ "GET /auth/yo": CON_SESION, [`GET /recetas/${ID}`]: problema(404, "no_encontrado") });
     renderizarApp(`/recetas/${ID}`);
     expect(await screen.findByText("Esta receta no existe o no está disponible.")).toBeInTheDocument();
   });
 
   it("sin sesión se puede ver una pública, sin acciones", async () => {
-    apiFalsa({ "GET /auth/yo": SIN_SESION, [`GET /recetas/${ID}`]: { status: 200, cuerpo: ejemplo({ visibilidad: "publica" }) } });
+    apiRecetas({ "GET /auth/yo": SIN_SESION, [`GET /recetas/${ID}`]: { status: 200, cuerpo: ejemplo({ visibilidad: "publica" }) } });
     renderizarApp(`/recetas/${ID}`);
     expect(await screen.findByRole("heading", { name: "Salsa crema" })).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Editar" })).not.toBeInTheDocument();
   });
 
   it("otra persona no ve las acciones del dueño", async () => {
-    apiFalsa({
+    apiRecetas({
       "GET /auth/yo": { status: 200, cuerpo: OTRO },
       [`GET /recetas/${ID}`]: { status: 200, cuerpo: ejemplo({ visibilidad: "publica" }) },
     });
@@ -153,7 +161,7 @@ describe("detalle", () => {
   });
 
   it("cambia la visibilidad mandando la versión", async () => {
-    const llamadas = apiFalsa({
+    const llamadas = apiRecetas({
       "GET /auth/yo": CON_SESION,
       [`GET /recetas/${ID}`]: { status: 200, cuerpo: ejemplo({ version: 3 }) },
       [`PUT /recetas/${ID}/visibilidad`]: { status: 200, cuerpo: ejemplo({ version: 4, visibilidad: "publica" }) },
@@ -167,7 +175,7 @@ describe("detalle", () => {
 
   it("borra después de confirmar y vuelve a mis recetas", async () => {
     vi.spyOn(window, "confirm").mockReturnValue(true);
-    apiFalsa({
+    apiRecetas({
       "GET /auth/yo": CON_SESION,
       [`GET /recetas/${ID}`]: { status: 200, cuerpo: ejemplo() },
       [`DELETE /recetas/${ID}`]: { status: 204 },
@@ -183,7 +191,7 @@ describe("detalle", () => {
 
 describe("editor: nueva receta", () => {
   it("parsea ½, agrega el tag pendiente al guardar y abre la receta", async () => {
-    const llamadas = apiFalsa({
+    const llamadas = apiRecetas({
       "GET /auth/yo": CON_SESION,
       "GET /mis/tags": { status: 200, cuerpo: { tags: [] } },
       "POST /recetas": { status: 201, cuerpo: ejemplo() },
@@ -227,7 +235,7 @@ describe("editor: nueva receta", () => {
   });
 
   it("valida antes de enviar", async () => {
-    const llamadas = apiFalsa({ "GET /auth/yo": CON_SESION });
+    const llamadas = apiRecetas({ "GET /auth/yo": CON_SESION });
     renderizarApp("/recetas/nueva");
     const u = userEvent.setup();
     await u.type(await screen.findByLabelText("Cantidad del ingrediente 1"), "a gusto");
@@ -241,7 +249,7 @@ describe("editor: nueva receta", () => {
   });
 
   it("muestra los errores 422 del servidor en su campo", async () => {
-    apiFalsa({
+    apiRecetas({
       "GET /auth/yo": CON_SESION,
       "POST /recetas": problema(422, "validacion", [{ campo: "ingredientes[0].nombre", codigo: "muy_largo" }]),
     });
@@ -257,7 +265,7 @@ describe("editor: nueva receta", () => {
 
 describe("editor: tags", () => {
   it("agrega con Enter y al salir del campo, y sugiere los que ya usé", async () => {
-    apiFalsa({
+    apiRecetas({
       "GET /auth/yo": CON_SESION,
       "GET /mis/tags": (req) => {
         const prefijo = new URL(req.url).searchParams.get("prefijo") ?? "";
@@ -292,7 +300,7 @@ describe("editor: tags", () => {
 
 describe("editor: edición", () => {
   function editar(respuestasPut: Parameters<typeof apiFalsa>[0][string], recetaServidor: () => Receta = () => ejemplo()) {
-    return apiFalsa({
+    return apiRecetas({
       "GET /auth/yo": CON_SESION,
       [`GET /recetas/${ID}`]: () => ({ status: 200, cuerpo: recetaServidor() }),
       [`PUT /recetas/${ID}`]: respuestasPut,
@@ -366,7 +374,7 @@ describe("editor: edición", () => {
 
 describe("editor: cambios sin guardar", () => {
   function editar() {
-    apiFalsa({
+    apiRecetas({
       "GET /auth/yo": CON_SESION,
       [`GET /recetas/${ID}`]: { status: 200, cuerpo: ejemplo() },
       "GET /mis/tags": { status: 200, cuerpo: { tags: [] } },

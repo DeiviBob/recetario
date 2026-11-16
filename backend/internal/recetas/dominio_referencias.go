@@ -1,0 +1,208 @@
+package recetas
+
+import (
+	"fmt"
+	"regexp"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
+)
+
+// Referencias a otras recetas (spec §2, ARQUITECTURA §5): `[[<uuid>|<texto>]]`
+// dentro de pasos, notas de ingredientes y observaciones. Casos en
+// testdata/compartido/referencias.json (el front tiene la misma regla en
+// shared/reglas/referencias.ts).
+
+// Límites de referencias.
+const (
+	// RefTextoMax es el largo máximo (en caracteres, ya recortado) del texto visible.
+	RefTextoMax = 100
+	// ReferenciasMax es el máximo de recetas distintas que una receta puede usar
+	// (el spec no fija uno; acota el recorrido de ciclos, ARQUITECTURA §14).
+	ReferenciasMax = 50
+)
+
+// Errores de referencias (→ 422 en el campo del texto).
+var (
+	ErrReferenciaInvalida    = nuevoError("referencia_invalida")
+	ErrReferenciaPropia      = nuevoError("referencia_propia")
+	ErrDemasiadasReferencias = nuevoError("demasiadas_referencias")
+)
+
+// patronRef: el texto no puede tener `|`, `[` ni `]`; el largo y el recorte se validan aparte.
+var patronRef = regexp.MustCompile(
+	`\[\[([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\|([^\[\]|]*)\]\]`)
+
+// Segmento es un pedazo de texto: común (Ref = uuid.Nil) o una referencia con su texto visible.
+type Segmento struct {
+	Ref   uuid.UUID
+	Texto string
+}
+
+// ParsearReferencias separa el texto en segmentos y devuelve los ids referenciados
+// sin repetir, en orden de aparición. Lo que no cumple el patrón queda como texto común.
+func ParsearReferencias(texto string) ([]Segmento, []uuid.UUID) {
+	var segs []Segmento
+	ids := []uuid.UUID{}
+	comun := func(s string) {
+		if s == "" {
+			return
+		}
+		if n := len(segs); n > 0 && segs[n-1].Ref == uuid.Nil {
+			segs[n-1].Texto += s
+			return
+		}
+		segs = append(segs, Segmento{Texto: s})
+	}
+	desde := 0
+	for _, m := range patronRef.FindAllStringSubmatchIndex(texto, -1) {
+		visible := strings.TrimSpace(texto[m[4]:m[5]])
+		if visible == "" || utf8.RuneCountInString(visible) > RefTextoMax {
+			continue // queda como texto común (se agrega con lo que sigue)
+		}
+		id, err := uuid.Parse(texto[m[2]:m[3]])
+		if err != nil || id == uuid.Nil {
+			continue // el uuid nulo nunca es una receta: texto común
+		}
+		comun(texto[desde:m[0]])
+		segs = append(segs, Segmento{Ref: id, Texto: visible})
+		if !contiene(ids, id) {
+			ids = append(ids, id)
+		}
+		desde = m[1]
+	}
+	comun(texto[desde:])
+	if segs == nil {
+		segs = []Segmento{{Texto: texto}}
+	}
+	return segs, ids
+}
+
+func contiene(ids []uuid.UUID, id uuid.UUID) bool {
+	for _, x := range ids {
+		if x == id {
+			return true
+		}
+	}
+	return false
+}
+
+// RefEnCampo es la primera aparición de una receta referenciada y el campo donde está.
+type RefEnCampo struct {
+	ID    uuid.UUID
+	Campo string
+}
+
+// ReferenciasDe junta las referencias del contenido sin repetir, en orden:
+// notas de ingredientes, pasos, observaciones (spec §2: el derivado `referencias`).
+func ReferenciasDe(c Contenido) []RefEnCampo {
+	var out []RefEnCampo
+	vistos := map[uuid.UUID]bool{}
+	agregar := func(campo, texto string) {
+		_, ids := ParsearReferencias(texto)
+		for _, id := range ids {
+			if !vistos[id] {
+				vistos[id] = true
+				out = append(out, RefEnCampo{ID: id, Campo: campo})
+			}
+		}
+	}
+	for i, ing := range c.Ingredientes {
+		if ing.Nota != nil {
+			agregar(fmt.Sprintf("ingredientes[%d].nota", i), *ing.Nota)
+		}
+	}
+	for i, p := range c.Pasos {
+		agregar(fmt.Sprintf("pasos[%d].texto", i), p.Texto)
+	}
+	for i, o := range c.Observaciones {
+		agregar(fmt.Sprintf("observaciones[%d].texto", i), o.Texto)
+	}
+	return out
+}
+
+// IDsDe devuelve solo los ids, en el mismo orden.
+func IDsDe(refs []RefEnCampo) []uuid.UUID {
+	ids := make([]uuid.UUID, len(refs))
+	for i, r := range refs {
+		ids[i] = r.ID
+	}
+	return ids
+}
+
+// ValidarReferencias aplica las reglas que no necesitan la base: R5 (no se
+// referencia a sí misma; propia = uuid.Nil al crear) y el tope de ReferenciasMax.
+// La visibilidad de cada id (R4) la verifica el servicio.
+func ValidarReferencias(refs []RefEnCampo, propia uuid.UUID) error {
+	var v ErrorValidacion
+	if len(refs) > ReferenciasMax {
+		v.agregar("referencias", ErrDemasiadasReferencias)
+	}
+	for _, r := range refs {
+		if propia != uuid.Nil && r.ID == propia {
+			v.agregarRef(r.Campo, ErrReferenciaPropia, r.ID)
+		}
+	}
+	if len(v.Campos) > 0 {
+		return &v
+	}
+	return nil
+}
+
+// ResumenRef es una receta referenciada o que referencia: id y nombre.
+type ResumenRef struct {
+	ID     uuid.UUID
+	Nombre string
+}
+
+// ReferenciaResuelta es cómo ve quien mira una receta referenciada (R8): si no la
+// puede ver, solo Disponible = false, sin nombre.
+type ReferenciaResuelta struct {
+	Disponible bool
+	Nombre     string
+}
+
+// AvisoCicloReferencias es el código del aviso de R6.
+const AvisoCicloReferencias = "ciclo_referencias"
+
+// Aviso acompaña un guardado exitoso (no se guarda). Recetas es el camino del
+// ciclo con las que el autor puede ver; Ocultas cuenta las demás.
+type Aviso struct {
+	Codigo  string
+	Recetas []ResumenRef
+	Ocultas int
+}
+
+// AvisoDeCiclo arma el aviso R6 a partir del camino (empieza y termina en la
+// receta guardada) y de las recetas del camino que el autor puede ver.
+func AvisoDeCiclo(ruta []uuid.UUID, visibles map[uuid.UUID]string) Aviso {
+	a := Aviso{Codigo: AvisoCicloReferencias, Recetas: []ResumenRef{}}
+	for _, id := range ruta {
+		if nombre, ok := visibles[id]; ok {
+			a.Recetas = append(a.Recetas, ResumenRef{ID: id, Nombre: nombre})
+		} else {
+			a.Ocultas++
+		}
+	}
+	return a
+}
+
+// ErrRecetaEnUso indica que otras recetas la usan y falta la confirmación (R7 → 409).
+var ErrRecetaEnUso = nuevoError("receta_en_uso")
+
+// UsadaEnMax es cuántas recetas que la usan se listan en el 409 receta_en_uso.
+const UsadaEnMax = 20
+
+// RecetaEnUso es ErrRecetaEnUso con las recetas que la usan: hasta UsadaEnMax de
+// las que el dueño puede ver, el total de visibles y cuántas no ve.
+type RecetaEnUso struct {
+	UsadaEn  []ResumenRef
+	Visibles int
+	Ocultas  int
+}
+
+func (e *RecetaEnUso) Error() string { return ErrRecetaEnUso.Error() }
+
+// Unwrap permite errors.Is(err, ErrRecetaEnUso) y Codigo(err).
+func (e *RecetaEnUso) Unwrap() error { return ErrRecetaEnUso }

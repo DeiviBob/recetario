@@ -146,6 +146,8 @@ func Codigo(err error) string {
 type CampoInvalido struct {
 	Campo string
 	Err   error
+	// Ref es la receta referenciada que causó el error (referencia_invalida, referencia_propia).
+	Ref *uuid.UUID
 }
 
 // ErrorValidacion junta los campos inválidos de una solicitud (→ 422).
@@ -165,6 +167,10 @@ func (e *ErrorValidacion) agregar(campo string, err error) {
 	e.Campos = append(e.Campos, CampoInvalido{Campo: campo, Err: err})
 }
 
+func (e *ErrorValidacion) agregarRef(campo string, err error, ref uuid.UUID) {
+	e.Campos = append(e.Campos, CampoInvalido{Campo: campo, Err: err, Ref: &ref})
+}
+
 // ConflictoVersion es ErrConflictoVersion con la versión vigente (R13 → 409).
 type ConflictoVersion struct {
 	VersionActual int
@@ -182,7 +188,7 @@ type GeneradorID func() (uuid.UUID, error)
 // ARQUITECTURA §5, pasos 2 y 3): recorta textos, normaliza tags, reasigna
 // `orden` 0..n-1 (R3), conserva los ids que vienen y genera los que faltan.
 // Valida R1, R2, R10 y los límites; devuelve *ErrorValidacion con todos los campos inválidos.
-// Las referencias [[id|texto]] se guardan como texto común hasta la Fase 3.
+// Las referencias [[id|texto]] las valida ValidarReferencias (y el servicio, su visibilidad).
 func PrepararContenido(c Contenido, nuevoID GeneradorID) (Contenido, error) {
 	var v ErrorValidacion
 	out := Contenido{PorcionesBase: c.PorcionesBase}

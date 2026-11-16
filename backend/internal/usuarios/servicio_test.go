@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"recetario/internal/plataforma/db/testdb"
@@ -522,6 +523,33 @@ func TestIngresar_BorraSesionesVencidasDelUsuario(t *testing.T) {
 	}
 	if n != 0 {
 		t.Fatal("la sesión vencida debería haberse borrado al ingresar")
+	}
+}
+
+func TestNicksDe(t *testing.T) {
+	e := nuevoEntorno(t)
+	ctx := t.Context()
+	a, err := e.svc.Registrar(ctx, ipUnica(), nickUnico(t, "va"), contrasena)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := e.svc.Registrar(ctx, ipUnica(), nickUnico(t, "vb"), contrasena)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.eliminarUsuario(t, b)
+	got, err := e.svc.NicksDe(ctx, []uuid.UUID{a.Usuario.ID, b.Usuario.ID, a.Usuario.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got[a.Usuario.ID] != string(a.Usuario.Nick) || got[b.Usuario.ID] != "anonimo" || len(got) != 2 {
+		t.Fatalf("NicksDe = %v", got)
+	}
+	if _, err := e.svc.NicksDe(ctx, []uuid.UUID{uuid.New()}); !errors.Is(err, usuarios.ErrNoEncontrado) {
+		t.Fatalf("id inexistente: err = %v", err)
+	}
+	if got, err := e.svc.NicksDe(ctx, nil); err != nil || len(got) != 0 {
+		t.Fatalf("NicksDe(nil) = %v, %v", got, err)
 	}
 }
 
