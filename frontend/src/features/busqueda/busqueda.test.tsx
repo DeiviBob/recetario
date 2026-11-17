@@ -82,7 +82,7 @@ describe("/explorar", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Hiciste muchas búsquedas seguidas");
   });
 
-  it("pestaña Usuarios: busca por nick y los muestra sin enlace (el perfil llega en la Fase 6)", async () => {
+  it("pestaña Usuarios: busca por nick y cada uno enlaza a su perfil", async () => {
     const llamadas = apiFalsa({
       "GET /auth/yo": SIN_SESION,
       "GET /buscar/recetas": pagina([]),
@@ -92,8 +92,8 @@ describe("/explorar", () => {
     await userEvent.click(await screen.findByRole("tab", { name: "Usuarios" }));
     expect(screen.getByRole("tab", { name: "Usuarios" })).toHaveAttribute("aria-selected", "true");
     const lista = await screen.findByRole("list", { name: "Usuarios encontrados" });
-    expect(within(lista).getByText("@maria_gonzalez")).toBeInTheDocument();
-    expect(within(lista).queryByRole("link")).not.toBeInTheDocument();
+    // Cada usuario enlaza a su perfil público (Fase 6).
+    expect(within(lista).getByRole("link", { name: "@maria_gonzalez" })).toHaveAttribute("href", "/@maria_gonzalez");
     expect(router.state.location.search).toBe("?q=mari&tab=usuarios");
     expect(llamadas.some((l) => l.clave === "GET /buscar/usuarios")).toBe(true);
   });

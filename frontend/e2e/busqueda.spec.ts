@@ -65,9 +65,11 @@ test("#limon encuentra #limón; LIMÓN también; el tag es tocable", async ({ pa
   await expect(page).toHaveURL(/\/tags\/lim(%C3%B3|ó)n$/);
   await expect(page.getByRole("region", { name: "Tuyas" }).getByRole("link", { name: `Tarta ${marca}` })).toBeVisible();
 
-  // Usuarios: aparece mi nick (sin enlace hasta la Fase 6).
+  // Usuarios: aparece mi nick y enlaza a mi perfil (Fase 6).
   await page.goto(`/explorar?tab=usuarios&q=${nick.slice(0, 10)}`);
-  await expect(page.getByRole("list", { name: "Usuarios encontrados" }).getByText(`@${nick}`)).toBeVisible();
+  await page.getByRole("list", { name: "Usuarios encontrados" }).getByRole("link", { name: `@${nick}` }).click();
+  await expect(page).toHaveURL(new RegExp(`/@${nick}$`));
+  await expect(page.getByRole("heading", { name: `@${nick}` })).toBeVisible();
 });
 
 test("mis recetas: buscador y filtro por tag", async ({ page }) => {

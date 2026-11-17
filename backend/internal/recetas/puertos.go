@@ -43,6 +43,13 @@ type Repositorio interface {
 	Eliminar(ctx context.Context, id uuid.UUID, ahora time.Time) error
 	// ListarDeUsuario devuelve hasta limite recetas anteriores al cursor, de la más reciente a la más vieja.
 	ListarDeUsuario(ctx context.Context, usuarioID uuid.UUID, antesDe Cursor, limite int) ([]Resumen, error)
+	// ListarPublicasDeUsuario es ListarDeUsuario solo con las públicas (perfil, Fase 6).
+	ListarPublicasDeUsuario(ctx context.Context, usuarioID uuid.UUID, antesDe Cursor, limite int) ([]Resumen, error)
+	// ContarPublicasDeUsuario cuenta las recetas públicas vigentes del usuario.
+	ContarPublicasDeUsuario(ctx context.Context, usuarioID uuid.UUID) (int, error)
+	// ResumenesVisibles devuelve, de ids, las recetas que viewer puede ver (propias o
+	// públicas, no borradas), sin orden. Sin sesión, viewer = uuid.Nil.
+	ResumenesVisibles(ctx context.Context, viewer uuid.UUID, ids []uuid.UUID) ([]ResumenDe, error)
 	// TagsDeUsuario devuelve los tags que usó el usuario que empiezan con prefijo (sin tildes), los más usados primero.
 	TagsDeUsuario(ctx context.Context, usuarioID uuid.UUID, prefijo string, limite int) ([]string, error)
 
@@ -67,6 +74,16 @@ type Repositorio interface {
 	// Referenciables busca por nombre (patrón LIKE ya escapado) recetas que usuario
 	// puede referenciar: solo las propias, o también las públicas.
 	Referenciables(ctx context.Context, usuario uuid.UUID, patron string, excluir uuid.UUID, conPublicas bool, limite int) ([]RecetaDe, error)
+}
+
+// ResumenDe es un Resumen con su dueño (tarjeta con autor, en colecciones).
+type ResumenDe struct {
+	ID            uuid.UUID
+	UsuarioID     uuid.UUID
+	Nombre        string
+	PorcionesBase int
+	Tags          []string
+	Portada       *uuid.UUID
 }
 
 // RecetaDe es una receta en una lista corta con su dueño (para mostrar el autor).
@@ -95,4 +112,7 @@ type Autores interface {
 	NickDe(ctx context.Context, usuarioID uuid.UUID) (string, error)
 	// NicksDe es NickDe para varios en una sola consulta.
 	NicksDe(ctx context.Context, usuarioIDs []uuid.UUID) (map[uuid.UUID]string, error)
+	// IDPublicoDeNick resuelve el nick de un perfil público (con o sin '@'). ok = false
+	// si no existe, está eliminado, es "anonimo" o el formato no es válido.
+	IDPublicoDeNick(ctx context.Context, nick string) (id uuid.UUID, ok bool, err error)
 }

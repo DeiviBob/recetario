@@ -129,6 +129,35 @@ func (h *Servidor) ListarMisRecetas(ctx context.Context, req ListarMisRecetasReq
 	return ListarMisRecetas200JSONResponse(out), nil
 }
 
+// ListarRecetasDeUsuario devuelve una página de las recetas públicas de un perfil.
+func (h *Servidor) ListarRecetasDeUsuario(ctx context.Context, req ListarRecetasDeUsuarioRequestObject) (ListarRecetasDeUsuarioResponseObject, error) {
+	cursor, limite := "", 0
+	if req.Params.Cursor != nil {
+		cursor = *req.Params.Cursor
+	}
+	if req.Params.Limite != nil {
+		limite = *req.Params.Limite
+		if limite == 0 {
+			limite = -1 // 0 explícito es inválido (0 interno = por defecto)
+		}
+	}
+	p, err := h.servicio.ListarPublicasDe(ctx, req.Nick, cursor, limite)
+	if err != nil {
+		return nil, problemaDe(err)
+	}
+	out := PaginaRecetas{Recetas: make([]ResumenReceta, len(p.Recetas))}
+	for i, r := range p.Recetas {
+		out.Recetas[i] = ResumenReceta{
+			Id: r.ID, Nombre: r.Nombre, Visibilidad: Visibilidad(r.Visibilidad),
+			PorcionesBase: r.PorcionesBase, Tags: r.Tags, ActualizadaEn: r.ActualizadaEn, Portada: r.Portada,
+		}
+	}
+	if p.SiguienteCursor != "" {
+		out.SiguienteCursor = &p.SiguienteCursor
+	}
+	return ListarRecetasDeUsuario200JSONResponse(out), nil
+}
+
 // problemaDeListado agrega a problemaDe los errores de la búsqueda (GET /mis/recetas?q=):
 // vienen del módulo busqueda por el puerto recetas.Buscador.
 func problemaDeListado(err error) error {

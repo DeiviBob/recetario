@@ -134,6 +134,20 @@ func (q *Queries) CicloDesde(ctx context.Context, recetaID uuid.UUID) ([]uuid.UU
 	return ruta, err
 }
 
+const contarPublicasDeUsuario = `-- name: ContarPublicasDeUsuario :one
+SELECT count(*)::int AS cantidad
+FROM recetas
+WHERE usuario_id = $1 AND eliminado_en IS NULL AND visibilidad = 'publica'
+`
+
+// Cantidad del perfil: index-only sobre recetas_usuario_publica (un usuario tiene cientos).
+func (q *Queries) ContarPublicasDeUsuario(ctx context.Context, usuarioID uuid.UUID) (int32, error) {
+	row := q.db.QueryRow(ctx, contarPublicasDeUsuario, usuarioID)
+	var cantidad int32
+	err := row.Scan(&cantidad)
+	return cantidad, err
+}
+
 const contarUsadaEn = `-- name: ContarUsadaEn :one
 SELECT
   (SELECT count(*) FROM (
@@ -253,6 +267,70 @@ type InsertarReferenciasParams struct {
 func (q *Queries) InsertarReferencias(ctx context.Context, arg InsertarReferenciasParams) error {
 	_, err := q.db.Exec(ctx, insertarReferencias, arg.RecetaID, arg.Ids)
 	return err
+}
+
+const listarPublicasDeUsuario = `-- name: ListarPublicasDeUsuario :many
+SELECT id, nombre, visibilidad, porciones_base, tags, actualizada_en,
+       COALESCE(fotos -> 0 ->> 'mediaId', '')::text AS portada
+FROM recetas
+WHERE usuario_id = $1
+  AND eliminado_en IS NULL
+  AND visibilidad = 'publica'
+  AND (actualizada_en, id) < ($2::timestamptz, $3::uuid)
+ORDER BY actualizada_en DESC, id DESC
+LIMIT $4
+`
+
+type ListarPublicasDeUsuarioParams struct {
+	UsuarioID         uuid.UUID
+	CursorActualizada time.Time
+	CursorID          uuid.UUID
+	Limite            int32
+}
+
+type ListarPublicasDeUsuarioRow struct {
+	ID            uuid.UUID
+	Nombre        string
+	Visibilidad   string
+	PorcionesBase int32
+	Tags          []string
+	ActualizadaEn time.Time
+	Portada       string
+}
+
+// Perfil público (Fase 6): keyset sobre (actualizada_en, id) con el índice parcial
+// recetas_usuario_publica. Mismo cursor "infinito" que ListarRecetasDeUsuario.
+func (q *Queries) ListarPublicasDeUsuario(ctx context.Context, arg ListarPublicasDeUsuarioParams) ([]ListarPublicasDeUsuarioRow, error) {
+	rows, err := q.db.Query(ctx, listarPublicasDeUsuario,
+		arg.UsuarioID,
+		arg.CursorActualizada,
+		arg.CursorID,
+		arg.Limite,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListarPublicasDeUsuarioRow
+	for rows.Next() {
+		var i ListarPublicasDeUsuarioRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Nombre,
+			&i.Visibilidad,
+			&i.PorcionesBase,
+			&i.Tags,
+			&i.ActualizadaEn,
+			&i.Portada,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listarRecetasDeUsuario = `-- name: ListarRecetasDeUsuario :many
@@ -542,6 +620,58 @@ func (q *Queries) ReferenciasGuardadas(ctx context.Context, recetaID uuid.UUID) 
 			return nil, err
 		}
 		items = append(items, referenciada_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const resumenesVisibles = `-- name: ResumenesVisibles :many
+SELECT id, usuario_id, nombre, porciones_base, tags,
+       COALESCE(fotos -> 0 ->> 'mediaId', '')::text AS portada
+FROM recetas
+WHERE id = ANY ($1::uuid[])
+  AND eliminado_en IS NULL
+  AND (visibilidad = 'publica' OR usuario_id = $2)
+`
+
+type ResumenesVisiblesParams struct {
+	Ids    []uuid.UUID
+	Viewer uuid.UUID
+}
+
+type ResumenesVisiblesRow struct {
+	ID            uuid.UUID
+	UsuarioID     uuid.UUID
+	Nombre        string
+	PorcionesBase int32
+	Tags          []string
+	Portada       string
+}
+
+// Para las colecciones: de los ids pedidos, los que el viewer puede ver (propios o
+// públicos, no borrados), con lo que muestra una tarjeta. Búsqueda por PK.
+func (q *Queries) ResumenesVisibles(ctx context.Context, arg ResumenesVisiblesParams) ([]ResumenesVisiblesRow, error) {
+	rows, err := q.db.Query(ctx, resumenesVisibles, arg.Ids, arg.Viewer)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ResumenesVisiblesRow
+	for rows.Next() {
+		var i ResumenesVisiblesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.UsuarioID,
+			&i.Nombre,
+			&i.PorcionesBase,
+			&i.Tags,
+			&i.Portada,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

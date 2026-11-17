@@ -1,5 +1,5 @@
 // Comando seed: carga datos de prueba realistas (usuarios y recetas en español,
-// sin fotos) para desarrollo y para la prueba de carga de la búsqueda (Fase 5).
+// sin fotos) y colecciones para desarrollo y para la prueba de carga de la búsqueda (Fase 5).
 //
 //	DATABASE_URL   base a llenar (obligatoria)
 //	SEED_USUARIOS  cantidad de usuarios (por defecto 500; ~20 recetas por usuario)
@@ -99,6 +99,7 @@ func correr(ctx context.Context) error {
 	}
 
 	g := nuevoGenerador(rng, time.Now().UTC())
+	gc := nuevoGeneradorColecciones(cfg.semilla, g.ahora)
 	cuentas := g.usuarios(cfg.usuarios)
 	if err := cargarUsuarios(ctx, pool, cuentas, hash); err != nil {
 		return err
@@ -141,13 +142,42 @@ func correr(ctx context.Context) error {
 		return nil
 	}
 	lote = append(lote, g.bases...)
+	for _, b := range g.bases {
+		gc.observar(b)
+	}
+	var cols []coleccionSeed
+	totalCols, totalItems, pendientes := 0, 0, 0
+	enviarColecciones := func() error {
+		n, err := cargarColecciones(ctx, pool, cols)
+		if err != nil {
+			return err
+		}
+		totalCols += len(cols)
+		totalItems += n
+		cols, pendientes = cols[:0], 0
+		return nil
+	}
+	var propias []uuid.UUID
 	for _, c := range cuentas {
+		propias = propias[:0]
 		for range g.cantidadDeRecetas() {
-			lote = append(lote, g.receta(c.id))
+			r := g.receta(c.id)
+			gc.observar(r)
+			propias = append(propias, r.id)
+			lote = append(lote, r)
 			if len(lote) >= tanda {
 				if err := enviar(); err != nil {
 					return err
 				}
+			}
+		}
+		for _, col := range gc.deUsuario(c.id, propias) {
+			cols = append(cols, col)
+			pendientes += len(col.recetas)
+		}
+		if pendientes >= tandaItems {
+			if err := enviarColecciones(); err != nil {
+				return err
 			}
 		}
 	}
@@ -156,6 +186,12 @@ func correr(ctx context.Context) error {
 			return err
 		}
 	}
+	if len(cols) > 0 {
+		if err := enviarColecciones(); err != nil {
+			return err
+		}
+	}
+	logf("colecciones: %d con %d recetas (%s)", totalCols, totalItems, time.Since(inicio).Round(time.Second))
 	if err := cargarReferencias(ctx, pool, g.referencias); err != nil {
 		return err
 	}
@@ -166,7 +202,7 @@ func correr(ctx context.Context) error {
 	}
 	indices = nil // ya están: el defer no hace nada
 	logf("índices recreados (%s)", time.Since(inicio).Round(time.Second))
-	for _, t := range []string{"usuarios", "recetas", "receta_referencias"} {
+	for _, t := range []string{"usuarios", "recetas", "receta_referencias", "colecciones", "coleccion_recetas"} {
 		if _, err := pool.Exec(ctx, "VACUUM (ANALYZE) "+t); err != nil {
 			return fmt.Errorf("vacuum %s: %w", t, err)
 		}

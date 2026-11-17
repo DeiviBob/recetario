@@ -68,8 +68,14 @@ type Salud struct {
 // SaludEstado defines model for Salud.Estado.
 type SaludEstado string
 
+// IdColeccion defines model for IdColeccion.
+type IdColeccion = openapi_types.UUID
+
 // IdReceta defines model for IdReceta.
 type IdReceta = openapi_types.UUID
+
+// Nick defines model for Nick.
+type Nick = string
 
 // NoDisponible Error en formato RFC 9457.
 type NoDisponible = Problema

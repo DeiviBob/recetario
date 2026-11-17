@@ -25,9 +25,9 @@ function MenuUsuario() {
   }
   return (
     <div className="ml-auto flex items-center gap-4 text-sm">
-      <span className="font-medium" data-testid="nick-actual">
+      <Link to={`/@${yo.data.nick}`} className="font-medium hover:text-orange-700" data-testid="nick-actual">
         {mostrarNick(yo.data.nick)}
-      </span>
+      </Link>
       <button
         type="button"
         disabled={salir.isPending}
@@ -51,6 +51,18 @@ function MenuUsuario() {
   );
 }
 
+/** "Colecciones" solo con sesión (son personales). */
+function EnlaceColecciones() {
+  const yo = useYo();
+  if (!yo.data) return null;
+  return (
+    <NavLink to="/colecciones"
+      className={({ isActive }) => `text-sm ${isActive ? "font-semibold text-orange-800" : "text-stone-700 hover:text-orange-700"}`}>
+      Colecciones
+    </NavLink>
+  );
+}
+
 export function Layout() {
   return (
     <div className="min-h-dvh bg-stone-50 text-stone-900">
@@ -63,6 +75,7 @@ export function Layout() {
             className={({ isActive }) => `text-sm ${isActive ? "font-semibold text-orange-800" : "text-stone-700 hover:text-orange-700"}`}>
             Explorar
           </NavLink>
+          <EnlaceColecciones />
           <MenuUsuario />
         </nav>
       </header>

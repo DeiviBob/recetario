@@ -127,7 +127,7 @@ describe("detalle", () => {
     await userEvent.click(screen.getByRole("button", { name: "Volver a 4" }));
     expect(screen.getByTestId("porciones")).toHaveTextContent("4");
     expect(screen.getByText("#salsa")).toBeInTheDocument();
-    expect(screen.getByText("por @david_93")).toBeInTheDocument();
+    expect(screen.getByText((_, el) => el?.tagName === "P" && el.textContent === "por @david_93")).toBeInTheDocument();
     expect(llamadas.filter((l) => l.clave === `GET /recetas/${ID}`)).toHaveLength(1);
   });
 

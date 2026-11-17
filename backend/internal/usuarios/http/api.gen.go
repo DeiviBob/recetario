@@ -38,6 +38,13 @@ type ErrorCampo struct {
 	Ref *openapi_types.UUID `json:"ref,omitempty"`
 }
 
+// PerfilPublico defines model for PerfilPublico.
+type PerfilPublico struct {
+	ColeccionesPublicas int    `json:"coleccionesPublicas"`
+	Nick                string `json:"nick"`
+	RecetasPublicas     int    `json:"recetasPublicas"`
+}
+
 // Problema Error en formato RFC 9457.
 type Problema struct {
 	// Codigo Código estable del error.
@@ -67,8 +74,14 @@ type Usuario struct {
 	Nick string `json:"nick"`
 }
 
+// IdColeccion defines model for IdColeccion.
+type IdColeccion = openapi_types.UUID
+
 // IdReceta defines model for IdReceta.
 type IdReceta = openapi_types.UUID
+
+// Nick defines model for Nick.
+type Nick = string
 
 // Conflicto Error en formato RFC 9457.
 type Conflicto = Problema
@@ -78,6 +91,9 @@ type DemasiadosIntentos = Problema
 
 // NoAutorizado Error en formato RFC 9457.
 type NoAutorizado = Problema
+
+// NoEncontrado Error en formato RFC 9457.
+type NoEncontrado = Problema
 
 // SolicitudInvalida Error en formato RFC 9457.
 type SolicitudInvalida = Problema
@@ -105,6 +121,9 @@ type ServerInterface interface {
 	// ObtenerYo Usuario de la sesión actual
 	// (GET /auth/yo)
 	ObtenerYo(w http.ResponseWriter, r *http.Request)
+	// ObtenerPerfil Perfil público de un usuario
+	// (GET /usuarios/{nick})
+	ObtenerPerfil(w http.ResponseWriter, r *http.Request, nick Nick)
 }
 
 // Unimplemented server implementation that returns http.StatusNotImplemented for each endpoint.
@@ -132,6 +151,12 @@ func (_ Unimplemented) Salir(w http.ResponseWriter, r *http.Request) {
 // ObtenerYo Usuario de la sesión actual
 // (GET /auth/yo)
 func (_ Unimplemented) ObtenerYo(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ObtenerPerfil Perfil público de un usuario
+// (GET /usuarios/{nick})
+func (_ Unimplemented) ObtenerPerfil(w http.ResponseWriter, r *http.Request, nick Nick) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -191,6 +216,32 @@ func (siw *ServerInterfaceWrapper) ObtenerYo(w http.ResponseWriter, r *http.Requ
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ObtenerYo(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ObtenerPerfil operation middleware
+func (siw *ServerInterfaceWrapper) ObtenerPerfil(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "nick" -------------
+	var nick Nick
+
+	err = runtime.BindStyledParameterWithOptions("simple", "nick", chi.URLParam(r, "nick"), &nick, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "nick", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ObtenerPerfil(w, r, nick)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -325,6 +376,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/auth/yo", wrapper.ObtenerYo)
 	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/usuarios/{nick}", wrapper.ObtenerPerfil)
+	})
 
 	return r
 }
@@ -341,6 +395,8 @@ type DemasiadosIntentosApplicationProblemPlusJSONResponse struct {
 }
 
 type NoAutorizadoApplicationProblemPlusJSONResponse Problema
+
+type NoEncontradoApplicationProblemPlusJSONResponse Problema
 
 type SolicitudInvalidaApplicationProblemPlusJSONResponse Problema
 
@@ -588,6 +644,44 @@ func (response ObtenerYo401ApplicationProblemPlusJSONResponse) VisitObtenerYoRes
 	return err
 }
 
+type ObtenerPerfilRequestObject struct {
+	Nick Nick `json:"nick"`
+}
+
+type ObtenerPerfilResponseObject interface {
+	VisitObtenerPerfilResponse(w http.ResponseWriter) error
+}
+
+type ObtenerPerfil200JSONResponse PerfilPublico
+
+func (response ObtenerPerfil200JSONResponse) VisitObtenerPerfilResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ObtenerPerfil404ApplicationProblemPlusJSONResponse struct {
+	NoEncontradoApplicationProblemPlusJSONResponse
+}
+
+func (response ObtenerPerfil404ApplicationProblemPlusJSONResponse) VisitObtenerPerfilResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 // StrictServerInterface represents all server handlers.
 type StrictServerInterface interface {
 	// Ingresar Inicia sesión
@@ -602,6 +696,9 @@ type StrictServerInterface interface {
 	// ObtenerYo Usuario de la sesión actual
 	// (GET /auth/yo)
 	ObtenerYo(ctx context.Context, request ObtenerYoRequestObject) (ObtenerYoResponseObject, error)
+	// ObtenerPerfil Perfil público de un usuario
+	// (GET /usuarios/{nick})
+	ObtenerPerfil(ctx context.Context, request ObtenerPerfilRequestObject) (ObtenerPerfilResponseObject, error)
 }
 
 type StrictHandlerFunc func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error)
@@ -746,6 +843,32 @@ func (sh *strictHandler) ObtenerYo(w http.ResponseWriter, r *http.Request) {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ObtenerYoResponseObject); ok {
 		if err := validResponse.VisitObtenerYoResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ObtenerPerfil operation middleware
+func (sh *strictHandler) ObtenerPerfil(w http.ResponseWriter, r *http.Request, nick Nick) {
+	var request ObtenerPerfilRequestObject
+
+	request.Nick = nick
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ObtenerPerfil(ctx, request.(ObtenerPerfilRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ObtenerPerfil")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ObtenerPerfilResponseObject); ok {
+		if err := validResponse.VisitObtenerPerfilResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

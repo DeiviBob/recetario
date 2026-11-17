@@ -264,6 +264,230 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/usuarios/{nick}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Con o sin `@`. */
+                nick: components["parameters"]["Nick"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Perfil público de un usuario
+         * @description `nick` con o sin `@`, sin distinguir mayúsculas. Cuentas eliminadas, `anonimo`,
+         *     nicks inexistentes o con formato inválido → `404` (no se distinguen).
+         */
+        get: operations["obtenerPerfil"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/usuarios/{nick}/recetas": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Con o sin `@`. */
+                nick: components["parameters"]["Nick"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Recetas públicas de un usuario, de la más reciente a la más vieja
+         * @description Solo las públicas, también para el propio usuario (es su perfil público).
+         *     Paginación por cursor sobre `actualizadaEn`. Perfil inexistente → `404`.
+         */
+        get: operations["listarRecetasDeUsuario"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/usuarios/{nick}/colecciones": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Con o sin `@`. */
+                nick: components["parameters"]["Nick"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Colecciones públicas de un usuario, de la más reciente a la más vieja
+         * @description Solo las públicas, también para el propio usuario. Paginación por cursor sobre
+         *     `actualizadaEn`. Perfil inexistente → `404`.
+         */
+        get: operations["listarColeccionesDeUsuario"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/mis/colecciones": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Mis colecciones (privadas y públicas), la usada más recientemente primero
+         * @description Paginación por cursor sobre `actualizadaEn` (agregar o quitar recetas también la
+         *     actualiza). Con `receta`, cada colección trae `contieneReceta` (para "Agregar a
+         *     colección"). `limite` llega hasta 100, el tope de colecciones por usuario: con
+         *     `limite=100` entran todas en una página.
+         */
+        get: operations["listarMisColecciones"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/colecciones": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Crea una colección del usuario de la sesión
+         * @description Siempre **privada**. Nombre 1–100 caracteres y descripción hasta 1000 (se recortan
+         *     los espacios; vacía = `null`). Hasta 100 colecciones por usuario →
+         *     `422 demasiados_elementos` en el campo `colecciones`.
+         */
+        post: operations["crearColeccion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/colecciones/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["IdColeccion"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Lee una colección (sin sus recetas)
+         * @description Pública si la colección es pública; si es privada solo la ve su dueño. Si quien
+         *     pide no la puede ver (o no existe, o está borrada) → `404`.
+         */
+        get: operations["obtenerColeccion"];
+        /**
+         * Cambia nombre, descripción y visibilidad de una colección propia
+         * @description `version` tiene que ser la última leída: si no → `409 conflicto_version` con
+         *     `detalle.versionActual`. Colección pública ajena → `403`; privada ajena → `404`.
+         */
+        put: operations["actualizarColeccion"];
+        post?: never;
+        /** Borra una colección propia (las recetas no se tocan) */
+        delete: operations["eliminarColeccion"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/colecciones/{id}/recetas": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["IdColeccion"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Recetas de una colección, en su orden
+         * @description Misma visibilidad que `GET /colecciones/{id}`. Cada ítem trae la receta si quien
+         *     mira la puede ver (propia o pública, no borrada); si no, `disponible: false` sin
+         *     nombre ni datos (R8). `recetaId` de un ítem no disponible solo lo recibe el dueño
+         *     de la colección (para poder quitarlo).
+         */
+        get: operations["listarRecetasDeColeccion"];
+        put?: never;
+        /**
+         * Agrega una receta al final de una colección propia
+         * @description La receta tiene que ser propia o pública (no borrada) → si no,
+         *     `422 receta_invalida` en el campo `recetaId`. Hasta 500 recetas por colección →
+         *     `422 demasiados_elementos` en el campo `recetas`. Idempotente: si ya estaba, `200`
+         *     sin cambios.
+         */
+        post: operations["agregarRecetaAColeccion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/colecciones/{id}/recetas/{recetaId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["IdColeccion"];
+                recetaId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Quita una receta de una colección propia
+         * @description Idempotente (si no estaba, también `204`). Las demás conservan su orden.
+         */
+        delete: operations["quitarRecetaDeColeccion"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/colecciones/{id}/orden": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["IdColeccion"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Mueve una receta de la colección a otra posición
+         * @description `posicion` empieza en 0 y se acota a la última. Subir/bajar = posición actual ∓ 1.
+         *     Si la receta no está en la colección → `422 receta_invalida` en `recetaId`.
+         */
+        put: operations["moverRecetaEnColeccion"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/buscar/recetas": {
         parameters: {
             query?: never;
@@ -669,6 +893,68 @@ export interface components {
         ListaUsuarios: {
             usuarios: components["schemas"]["UsuarioEncontrado"][];
         };
+        PerfilPublico: {
+            nick: string;
+            recetasPublicas: number;
+            coleccionesPublicas: number;
+        };
+        Coleccion: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            usuarioId: string;
+            autor: components["schemas"]["Autor"];
+            nombre: string;
+            descripcion: string | null;
+            visibilidad: components["schemas"]["Visibilidad"];
+            /** @description Incluye las que quien mira ve como no disponibles. */
+            cantidadRecetas: number;
+            /** Format: date-time */
+            creadaEn: string;
+            /** Format: date-time */
+            actualizadaEn: string;
+            version: number;
+            /** @description Solo en `GET /mis/colecciones?receta=`. */
+            contieneReceta?: boolean;
+        };
+        PaginaColecciones: {
+            colecciones: components["schemas"]["Coleccion"][];
+            /** @description `null` = no hay más páginas. */
+            siguienteCursor: string | null;
+        };
+        ColeccionEntrada: {
+            nombre: string;
+            descripcion?: string | null;
+        };
+        ColeccionEdicion: {
+            nombre: string;
+            descripcion: string | null;
+            visibilidad: components["schemas"]["Visibilidad"];
+            version: number;
+        };
+        AgregadoColeccion: {
+            /** Format: uuid */
+            recetaId: string;
+        };
+        MovimientoColeccion: {
+            /** Format: uuid */
+            recetaId: string;
+            posicion: number;
+        };
+        ItemColeccion: {
+            disponible: boolean;
+            /**
+             * Format: uuid
+             * @description Siempre si `disponible`. Si no, solo para el dueño de la colección.
+             */
+            recetaId?: string;
+            receta?: components["schemas"]["ResultadoReceta"];
+        };
+        PaginaItemsColeccion: {
+            recetas: components["schemas"]["ItemColeccion"][];
+            /** @description `null` = no hay más páginas. */
+            siguienteCursor: string | null;
+        };
         MediaSubida: {
             /** Format: uuid */
             mediaId: string;
@@ -728,7 +1014,7 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problema"];
             };
         };
-        /** @description `sin_permiso`: la receta es visible pero no es tuya (R12). */
+        /** @description `sin_permiso`: la receta o colección es visible pero no es tuya (R12). */
         SinPermiso: {
             headers: {
                 [name: string]: unknown;
@@ -778,6 +1064,11 @@ export interface components {
          *     `tag_muy_largo`, `demasiados_tags` (campo `tags`), `visibilidad_invalida`,
          *     `limite_invalido`, `referencia_invalida` y `referencia_propia` (campo del texto,
          *     ej. `pasos[1].texto`, con `ref`), `demasiadas_referencias` (campo `referencias`).
+         *     Códigos de colecciones: `nombre_vacio`, `muy_largo` (campos `nombre`, `descripcion`),
+         *     `visibilidad_invalida`, `limite_invalido`, `receta_invalida` (campo `recetaId`),
+         *     `posicion_invalida` (campo `posicion`, negativa),
+         *     `demasiados_elementos` (campo `recetas`: 500 por colección; campo `colecciones`:
+         *     100 por usuario).
          */
         Validacion: {
             headers: {
@@ -835,6 +1126,9 @@ export interface components {
     };
     parameters: {
         IdReceta: string;
+        IdColeccion: string;
+        /** @description Con o sin `@`. */
+        Nick: string;
         /** @description `true` confirma la acción aunque otras recetas usen esta (R7). */
         Confirmar: boolean;
     };
@@ -1214,6 +1508,345 @@ export interface operations {
                 };
             };
             401: components["responses"]["NoAutorizado"];
+        };
+    };
+    obtenerPerfil: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Con o sin `@`. */
+                nick: components["parameters"]["Nick"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description El perfil. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PerfilPublico"];
+                };
+            };
+            404: components["responses"]["NoEncontrado"];
+        };
+    };
+    listarRecetasDeUsuario: {
+        parameters: {
+            query?: {
+                /** @description `siguienteCursor` de la página anterior. */
+                cursor?: string;
+                /** @description Tamaño de página (1–50, por defecto 20). */
+                limite?: number;
+            };
+            header?: never;
+            path: {
+                /** @description Con o sin `@`. */
+                nick: components["parameters"]["Nick"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Una página de recetas públicas. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginaRecetas"];
+                };
+            };
+            400: components["responses"]["SolicitudInvalida"];
+            404: components["responses"]["NoEncontrado"];
+            422: components["responses"]["Validacion"];
+        };
+    };
+    listarColeccionesDeUsuario: {
+        parameters: {
+            query?: {
+                /** @description `siguienteCursor` de la página anterior. */
+                cursor?: string;
+                /** @description Tamaño de página (1–100, por defecto 20). */
+                limite?: number;
+            };
+            header?: never;
+            path: {
+                /** @description Con o sin `@`. */
+                nick: components["parameters"]["Nick"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Una página de colecciones públicas. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginaColecciones"];
+                };
+            };
+            400: components["responses"]["SolicitudInvalida"];
+            404: components["responses"]["NoEncontrado"];
+            422: components["responses"]["Validacion"];
+        };
+    };
+    listarMisColecciones: {
+        parameters: {
+            query?: {
+                receta?: string;
+                /** @description `siguienteCursor` de la página anterior. */
+                cursor?: string;
+                /** @description Tamaño de página (1–100, por defecto 20). */
+                limite?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Una página de colecciones. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginaColecciones"];
+                };
+            };
+            400: components["responses"]["SolicitudInvalida"];
+            401: components["responses"]["NoAutorizado"];
+            422: components["responses"]["Validacion"];
+        };
+    };
+    crearColeccion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ColeccionEntrada"];
+            };
+        };
+        responses: {
+            /** @description Colección creada. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Coleccion"];
+                };
+            };
+            400: components["responses"]["SolicitudInvalida"];
+            401: components["responses"]["NoAutorizado"];
+            422: components["responses"]["Validacion"];
+        };
+    };
+    obtenerColeccion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["IdColeccion"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description La colección. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Coleccion"];
+                };
+            };
+            404: components["responses"]["NoEncontrado"];
+        };
+    };
+    actualizarColeccion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["IdColeccion"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ColeccionEdicion"];
+            };
+        };
+        responses: {
+            /** @description Colección actualizada (con la versión nueva). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Coleccion"];
+                };
+            };
+            400: components["responses"]["SolicitudInvalida"];
+            401: components["responses"]["NoAutorizado"];
+            403: components["responses"]["SinPermiso"];
+            404: components["responses"]["NoEncontrado"];
+            409: components["responses"]["ConflictoVersion"];
+            422: components["responses"]["Validacion"];
+        };
+    };
+    eliminarColeccion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["IdColeccion"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Borrada. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["NoAutorizado"];
+            403: components["responses"]["SinPermiso"];
+            404: components["responses"]["NoEncontrado"];
+        };
+    };
+    listarRecetasDeColeccion: {
+        parameters: {
+            query?: {
+                /** @description `siguienteCursor` de la página anterior. */
+                cursor?: string;
+                /** @description Tamaño de página (1–50, por defecto 20). */
+                limite?: number;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["IdColeccion"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Una página de ítems. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginaItemsColeccion"];
+                };
+            };
+            400: components["responses"]["SolicitudInvalida"];
+            404: components["responses"]["NoEncontrado"];
+            422: components["responses"]["Validacion"];
+        };
+    };
+    agregarRecetaAColeccion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["IdColeccion"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgregadoColeccion"];
+            };
+        };
+        responses: {
+            /** @description Ya estaba en la colección. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Agregada. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["SolicitudInvalida"];
+            401: components["responses"]["NoAutorizado"];
+            403: components["responses"]["SinPermiso"];
+            404: components["responses"]["NoEncontrado"];
+            422: components["responses"]["Validacion"];
+        };
+    };
+    quitarRecetaDeColeccion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["IdColeccion"];
+                recetaId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Quitada. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["NoAutorizado"];
+            403: components["responses"]["SinPermiso"];
+            404: components["responses"]["NoEncontrado"];
+        };
+    };
+    moverRecetaEnColeccion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["IdColeccion"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MovimientoColeccion"];
+            };
+        };
+        responses: {
+            /** @description Movida. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["SolicitudInvalida"];
+            401: components["responses"]["NoAutorizado"];
+            403: components["responses"]["SinPermiso"];
+            404: components["responses"]["NoEncontrado"];
+            422: components["responses"]["Validacion"];
         };
     };
     buscarRecetas: {

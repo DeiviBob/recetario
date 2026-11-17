@@ -61,6 +61,20 @@ func (a *autores) NicksDe(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]s
 	return out, nil
 }
 
+// IDPublicoDeNick busca el nick entre los registrados (con o sin '@').
+func (a *autores) IDPublicoDeNick(_ context.Context, nick string) (uuid.UUID, bool, error) {
+	nick = strings.ToLower(strings.TrimPrefix(nick, "@"))
+	var id uuid.UUID
+	a.m.Range(func(k, v any) bool {
+		if v.(string) == nick {
+			id = k.(uuid.UUID)
+			return false
+		}
+		return true
+	})
+	return id, id != uuid.Nil, nil
+}
+
 // fotosFalsas reemplaza al módulo media (que tiene sus propios tests): acepta las
 // fotos registradas para cada usuario y que no estén en otra receta.
 type fotosFalsas struct {

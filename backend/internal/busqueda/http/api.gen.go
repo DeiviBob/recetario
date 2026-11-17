@@ -86,8 +86,14 @@ type UsuarioEncontrado struct {
 	Nick string `json:"nick"`
 }
 
+// IdColeccion defines model for IdColeccion.
+type IdColeccion = openapi_types.UUID
+
 // IdReceta defines model for IdReceta.
 type IdReceta = openapi_types.UUID
+
+// Nick defines model for Nick.
+type Nick = string
 
 // BusquedaInvalida Error en formato RFC 9457.
 type BusquedaInvalida = Problema

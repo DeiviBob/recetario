@@ -16,6 +16,26 @@ type BusquedaVocabulario struct {
 	Apariciones int32
 }
 
+type ColeccionReceta struct {
+	ColeccionID uuid.UUID
+	RecetaID    uuid.UUID
+	Orden       int32
+	AgregadaEn  time.Time
+}
+
+type Coleccione struct {
+	ID              uuid.UUID
+	UsuarioID       uuid.UUID
+	Nombre          string
+	Descripcion     pgtype.Text
+	Visibilidad     string
+	CantidadRecetas int32
+	CreadaEn        time.Time
+	ActualizadaEn   time.Time
+	Version         int32
+	EliminadoEn     pgtype.Timestamptz
+}
+
 type Medium struct {
 	ID             uuid.UUID
 	UsuarioID      uuid.UUID

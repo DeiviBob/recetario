@@ -5,6 +5,9 @@ import { PaginaRegistro } from "../features/auth/PaginaRegistro";
 import { PaginaExplorar } from "../features/busqueda/PaginaExplorar";
 import { PaginaTag } from "../features/busqueda/PaginaTag";
 import { RutaProtegida, RutaSoloInvitados } from "../features/auth/Rutas";
+import { PaginaColeccion } from "../features/colecciones/PaginaColeccion";
+import { PaginaMisColecciones } from "../features/colecciones/PaginaMisColecciones";
+import { PaginaPerfil } from "../features/perfil/PaginaPerfil";
 import { PaginaEditarReceta } from "../features/recetas/PaginaEditarReceta";
 import { PaginaMisRecetas } from "../features/recetas/PaginaMisRecetas";
 import { PaginaNuevaReceta } from "../features/recetas/PaginaNuevaReceta";
@@ -29,6 +32,7 @@ export const rutas: RouteObject[] = [
           { index: true, element: <PaginaMisRecetas /> },
           { path: "recetas/nueva", element: <PaginaNuevaReceta /> },
           { path: "recetas/:id/editar", element: <PaginaEditarReceta /> },
+          { path: "colecciones", element: <PaginaMisColecciones /> },
         ],
       },
       // Pública: una receta pública se puede ver sin sesión (la API decide).
@@ -36,6 +40,11 @@ export const rutas: RouteObject[] = [
       // Públicas: la búsqueda no pide sesión (con sesión, /tags/:tag muestra también las propias).
       { path: "explorar", element: <PaginaExplorar /> },
       { path: "tags/:tag", element: <PaginaTag /> },
+      // Pública: una colección pública se ve sin sesión (la API decide; privada ajena → 404).
+      { path: "colecciones/:id", element: <PaginaColeccion /> },
+      // Perfil público /@nick. React Router no admite "@:nick" (el parámetro ocupa todo el
+      // segmento): PaginaPerfil exige que empiece con '@'. Las rutas fijas tienen prioridad.
+      { path: ":arroba", element: <PaginaPerfil /> },
       { path: "*", element: <PaginaNoEncontrada /> },
     ],
   },

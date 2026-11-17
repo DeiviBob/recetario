@@ -4,41 +4,13 @@ import { Link, useSearchParams } from "react-router";
 import { useDebounce } from "../../shared/hooks/useDebounce";
 import { mostrarTag } from "../../shared/reglas/tags";
 import { claseBotonPrimario, claseBotonSecundario, claseCampo } from "../../shared/ui/estilos";
-import { ListaTags } from "../../shared/ui/Tag";
-import { urlMedia } from "../../shared/ui/urlMedia";
-import type { ResumenReceta } from "../../api/cliente";
 import { mensajeDeBusqueda } from "../busqueda/mensajes";
 import { useMisRecetas } from "./api";
 import { Cargando } from "./Estados";
-import { EtiquetaVisibilidad } from "./Visibilidad";
+import { TarjetaReceta } from "./TarjetaReceta";
 
 const DEMORA_MS = 250;
 const Q_MIN = 2;
-
-function Tarjeta({ receta: r }: { receta: ResumenReceta }) {
-  // El enlace cubre portada y nombre; los tags son enlaces aparte (no se anidan links).
-  return (
-    <article className="overflow-hidden rounded-md border border-stone-200 bg-white hover:border-orange-400">
-      <Link to={`/recetas/${r.id}`} className="block">
-        {/* Alto fijo con o sin portada: las tarjetas no saltan al cargar la imagen. */}
-        <div className="aspect-[4/3] bg-stone-100">
-          {r.portada && (
-            <img src={urlMedia(r.portada, "miniatura")} alt="" loading="lazy" data-testid="portada"
-              className="h-full w-full object-cover" />
-          )}
-        </div>
-        <div className="flex items-start justify-between gap-2 px-4 pt-3">
-          <h2 className="font-semibold">{r.nombre}</h2>
-          <EtiquetaVisibilidad visibilidad={r.visibilidad} />
-        </div>
-        <p className="px-4 text-sm text-stone-500">{r.porcionesBase} porciones</p>
-      </Link>
-      <div className="px-4 pb-3 pt-2">
-        <ListaTags tags={r.tags} />
-      </div>
-    </article>
-  );
-}
 
 export function PaginaMisRecetas() {
   const id = useId();
@@ -115,7 +87,7 @@ export function PaginaMisRecetas() {
         <ul className="grid gap-3 sm:grid-cols-2" aria-busy={consulta.isFetching}>
           {recetas.map((r) => (
             <li key={r.id}>
-              <Tarjeta receta={r} />
+              <TarjetaReceta receta={r} />
             </li>
           ))}
         </ul>

@@ -564,6 +564,84 @@ func (s *Servicio) ListarMias(ctx context.Context, usuario uuid.UUID, autenticad
 	return p, nil
 }
 
+// ListarPublicasDe devuelve una página de las recetas públicas del perfil nick (con o
+// sin '@'), de la más recientemente actualizada a la más vieja. Lo mismo para todos,
+// también para el dueño: es lo que ve otra persona. Perfil inexistente → ErrNoEncontrada.
+func (s *Servicio) ListarPublicasDe(ctx context.Context, nick, cursor string, limite int) (Pagina, error) {
+	limite, err := validarLimite(limite)
+	if err != nil {
+		return Pagina{}, err
+	}
+	antesDe := primeraPagina
+	if cursor != "" {
+		c, err := DecodificarCursor(cursor)
+		if err != nil {
+			return Pagina{}, err
+		}
+		antesDe = c
+	}
+	usuario, ok, err := s.autores.IDPublicoDeNick(ctx, nick)
+	if err != nil {
+		return Pagina{}, fmt.Errorf("perfil: %w", err)
+	}
+	if !ok {
+		return Pagina{}, ErrNoEncontrada
+	}
+	filas, err := s.repo.ListarPublicasDeUsuario(ctx, usuario, antesDe, limite+1)
+	if err != nil {
+		return Pagina{}, err
+	}
+	p := Pagina{Recetas: filas}
+	if len(filas) > limite {
+		p.Recetas = filas[:limite]
+		ultima := p.Recetas[limite-1]
+		p.SiguienteCursor = CodificarCursor(Cursor{ActualizadaEn: ultima.ActualizadaEn, ID: ultima.ID})
+	}
+	return p, nil
+}
+
+// ContarPublicasDe cuenta las recetas públicas de un usuario (perfil; lo usa usuarios).
+func (s *Servicio) ContarPublicasDe(ctx context.Context, usuario uuid.UUID) (int, error) {
+	return s.repo.ContarPublicasDeUsuario(ctx, usuario)
+}
+
+// ResumenVisible es una receta que viewer puede ver, con el nick de su autor.
+type ResumenVisible struct {
+	ID            uuid.UUID
+	Nombre        string
+	AutorNick     string
+	PorcionesBase int
+	Tags          []string
+	Portada       *uuid.UUID
+}
+
+// ResumenesVisibles devuelve id → resumen de las recetas de ids que viewer puede ver
+// (propias o públicas, no borradas; sin sesión, viewer = uuid.Nil). Las que no están
+// en el mapa son "no disponible" para viewer (R8). Lo usa colecciones (ARQUITECTURA §2):
+// una consulta por PK y una de nicks, sin importar cuántos ids.
+func (s *Servicio) ResumenesVisibles(ctx context.Context, viewer uuid.UUID, ids []uuid.UUID) (map[uuid.UUID]ResumenVisible, error) {
+	filas, err := s.repo.ResumenesVisibles(ctx, viewer, ids)
+	if err != nil {
+		return nil, err
+	}
+	duenos := make([]RecetaDe, len(filas))
+	for i, f := range filas {
+		duenos[i] = RecetaDe{ID: f.ID, UsuarioID: f.UsuarioID}
+	}
+	nicks, err := s.nicksDe(ctx, duenos)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[uuid.UUID]ResumenVisible, len(filas))
+	for _, f := range filas {
+		out[f.ID] = ResumenVisible{
+			ID: f.ID, Nombre: f.Nombre, AutorNick: nicks[f.UsuarioID],
+			PorcionesBase: f.PorcionesBase, Tags: f.Tags, Portada: f.Portada,
+		}
+	}
+	return out, nil
+}
+
 // BuscarMias busca en las recetas del usuario (q o tag) con la lógica de la
 // búsqueda pública. El cursor lleva la página siguiente (vacío = la primera).
 func (s *Servicio) BuscarMias(ctx context.Context, usuario uuid.UUID, autenticado bool, q, tag, cursor string) (Pagina, error) {

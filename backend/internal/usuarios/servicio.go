@@ -72,11 +72,31 @@ type Servicio struct {
 
 	muSenuelo sync.Mutex
 	senuelo   string
+
+	// Contadores del perfil público. Se asignan después de crear recetas y
+	// colecciones, que dependen de este servicio (UsarContadores).
+	recetasPublicas, coleccionesPublicas ContadorPublicas
 }
+
+// Perfil es lo que muestra /@nick.
+type Perfil struct {
+	Nick                Nick
+	RecetasPublicas     int
+	ColeccionesPublicas int
+}
+
+// ErrPerfilNoEncontrado se devuelve con un nick inexistente, eliminado, reservado o con formato inválido (→ 404).
+var ErrPerfilNoEncontrado = nuevoError("no_encontrado")
 
 // NuevoServicio crea el servicio. reloj es time.Now en main.
 func NuevoServicio(repo Repositorio, h Hasheador, l Limitador, reloj func() time.Time) *Servicio {
 	return &Servicio{repo: repo, hasheador: h, limitador: l, reloj: reloj}
+}
+
+// UsarContadores conecta los contadores del perfil (recetas y colecciones públicas).
+// Lo llama main una vez, antes de servir.
+func (s *Servicio) UsarContadores(recetas, colecciones ContadorPublicas) {
+	s.recetasPublicas, s.coleccionesPublicas = recetas, colecciones
 }
 
 // ahora en UTC y con la precisión de Postgres (microsegundos), para que lo que
@@ -277,6 +297,45 @@ func (s *Servicio) NicksDe(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]
 		}
 	}
 	return out, nil
+}
+
+// IDPublicoDeNick resuelve el nick de un perfil público (con o sin '@', sin distinguir
+// mayúsculas). ok = false si el formato no es válido, es reservado (anonimo) o la cuenta
+// no existe o está eliminada: para el perfil no se distinguen. Lo usan otros módulos.
+func (s *Servicio) IDPublicoDeNick(ctx context.Context, entrada string) (uuid.UUID, bool, error) {
+	nick, err := NormalizarNick(entrada)
+	if err != nil {
+		return uuid.Nil, false, nil
+	}
+	c, err := s.repo.CuentaPorNick(ctx, nick)
+	if errors.Is(err, ErrNoEncontrado) {
+		return uuid.Nil, false, nil
+	}
+	if err != nil {
+		return uuid.Nil, false, fmt.Errorf("perfil %s: %w", nick, err)
+	}
+	return c.ID, true, nil
+}
+
+// Perfil devuelve el perfil público de nick con la cantidad de recetas y colecciones
+// públicas. ErrPerfilNoEncontrado si no hay perfil (ver IDPublicoDeNick).
+func (s *Servicio) Perfil(ctx context.Context, entrada string) (Perfil, error) {
+	id, ok, err := s.IDPublicoDeNick(ctx, entrada)
+	if err != nil {
+		return Perfil{}, err
+	}
+	if !ok {
+		return Perfil{}, ErrPerfilNoEncontrado
+	}
+	nick, _ := NormalizarNick(entrada) // ya validado
+	p := Perfil{Nick: nick}
+	if p.RecetasPublicas, err = s.recetasPublicas.ContarPublicasDe(ctx, id); err != nil {
+		return Perfil{}, fmt.Errorf("recetas públicas: %w", err)
+	}
+	if p.ColeccionesPublicas, err = s.coleccionesPublicas.ContarPublicasDe(ctx, id); err != nil {
+		return Perfil{}, fmt.Errorf("colecciones públicas: %w", err)
+	}
+	return p, nil
 }
 
 // ValidarSesion implementa sesion.Validador. Renueva el vencimiento como mucho

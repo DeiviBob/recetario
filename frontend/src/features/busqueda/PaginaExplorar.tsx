@@ -1,5 +1,5 @@
 import { useEffect, useId, useState, type ReactNode } from "react";
-import { useSearchParams } from "react-router";
+import { Link, useSearchParams } from "react-router";
 
 import { useDebounce } from "../../shared/hooks/useDebounce";
 import { mostrarNick } from "../../shared/reglas/nick";
@@ -117,12 +117,14 @@ function ResultadosUsuarios({ q }: { q: string }) {
   if (r.isPending) return <Estado>Buscando…</Estado>;
   if (r.isError) return <Estado alerta>{mensajeDeBusqueda(r.error)}</Estado>;
   if (r.data.usuarios.length === 0) return <Estado>No encontramos usuarios para «{q}».</Estado>;
-  // Sin enlace hasta la Fase 6 (perfil público /@nick).
   return (
     <ul aria-label="Usuarios encontrados" className="space-y-2">
       {r.data.usuarios.map((u) => (
-        <li key={u.nick} className="rounded-md border border-stone-200 bg-white px-3 py-2 font-medium">
-          {mostrarNick(u.nick)}
+        <li key={u.nick}>
+          <Link to={`/@${u.nick}`}
+            className="block rounded-md border border-stone-200 bg-white px-3 py-2 font-medium hover:border-orange-400 hover:text-orange-700">
+            {mostrarNick(u.nick)}
+          </Link>
         </li>
       ))}
     </ul>

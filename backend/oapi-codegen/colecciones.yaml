@@ -1,0 +1,10 @@
+# Genera el strict server del tag "colecciones" (ver ARQUITECTURA §10).
+package: http
+output: internal/colecciones/http/api.gen.go
+generate:
+  chi-server: true
+  strict-server: true
+  models: true
+output-options:
+  include-tags: [colecciones]
+  skip-prune: false

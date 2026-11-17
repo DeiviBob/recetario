@@ -14,6 +14,9 @@ import (
 	"recetario/internal/busqueda"
 	busquedahttp "recetario/internal/busqueda/http"
 	busquedapg "recetario/internal/busqueda/postgres"
+	"recetario/internal/colecciones"
+	coleccioneshttp "recetario/internal/colecciones/http"
+	coleccionespg "recetario/internal/colecciones/postgres"
 	"recetario/internal/media"
 	"recetario/internal/media/disco"
 	mediahttp "recetario/internal/media/http"
@@ -73,6 +76,10 @@ func armar(cfg config.Config, pool *pgxpool.Pool, logger *slog.Logger, argon usu
 	// busqueda lee las tablas de recetas con su propio repositorio; implementa recetas.Buscador.
 	busquedaSvc := busqueda.NuevoServicio(busquedapg.NuevoRepositorio(pool, PlazoBusqueda), usuariosSvc, limitador)
 	recetasSvc = recetas.NuevoServicio(recetaspg.NuevoRepositorio(pool), usuariosSvc, mediaSvc, busquedaSvc, time.Now)
+	// colecciones pregunta a recetas qué recetas puede ver cada uno (R8) y a usuarios los
+	// nicks; usuarios cuenta lo público del perfil con recetas y colecciones.
+	coleccionesSvc := colecciones.NuevoServicio(coleccionespg.NuevoRepositorio(pool), recetasSvc, usuariosSvc, time.Now)
+	usuariosSvc.UsarContadores(recetasSvc, coleccionesSvc)
 
 	router := phttp.NuevoRouter(logger,
 		phttp.Opciones{
@@ -84,6 +91,7 @@ func armar(cfg config.Config, pool *pgxpool.Pool, logger *slog.Logger, argon usu
 		recetashttp.Montar(recetashttp.NuevoServidor(recetasSvc), logger),
 		mediahttp.Montar(mediahttp.NuevoServidor(mediaSvc), logger),
 		busquedahttp.Montar(busquedahttp.NuevoServidor(busquedaSvc), logger),
+		coleccioneshttp.Montar(coleccioneshttp.NuevoServidor(coleccionesSvc), logger),
 	)
 	return app{handler: router, media: mediaSvc, busqueda: busquedaSvc, cerrar: almacen.Cerrar}, nil
 }

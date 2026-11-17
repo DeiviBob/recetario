@@ -30,6 +30,13 @@ tags:
     description: |
       Búsqueda pública de recetas y usuarios (ARQUITECTURA §6). No pide sesión: tiene
       límite por IP (60 por minuto, recetas y usuarios juntas) y un plazo de 2 s por consulta.
+  - name: colecciones
+    description: |
+      Colecciones personales de recetas y su lado público en el perfil (ARQUITECTURA §7).
+      Una colección nueva es privada. Solo `PUT /colecciones/{id}` (nombre, descripción,
+      visibilidad) manda `version`; agregar, quitar y mover no la piden ni la suben.
+      Una receta de la colección que quien mira no puede ver (privada ajena o borrada)
+      aparece como `{disponible: false}`, sin datos (R8).
   - name: media
     description: |
       Fotos (R9): se suben primero (`POST /media`) y la receta las referencia por
@@ -455,6 +462,375 @@ paths:
         "401":
           $ref: "#/components/responses/NoAutorizado"
 
+  /usuarios/{nick}:
+    parameters:
+      - $ref: "#/components/parameters/Nick"
+    get:
+      tags: [usuarios]
+      operationId: obtenerPerfil
+      summary: Perfil público de un usuario
+      description: |
+        `nick` con o sin `@`, sin distinguir mayúsculas. Cuentas eliminadas, `anonimo`,
+        nicks inexistentes o con formato inválido → `404` (no se distinguen).
+      security:
+        - {}
+        - cookieSesion: []
+      responses:
+        "200":
+          description: El perfil.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PerfilPublico"
+        "404":
+          $ref: "#/components/responses/NoEncontrado"
+
+  /usuarios/{nick}/recetas:
+    parameters:
+      - $ref: "#/components/parameters/Nick"
+    get:
+      tags: [recetas]
+      operationId: listarRecetasDeUsuario
+      summary: Recetas públicas de un usuario, de la más reciente a la más vieja
+      description: |
+        Solo las públicas, también para el propio usuario (es su perfil público).
+        Paginación por cursor sobre `actualizadaEn`. Perfil inexistente → `404`.
+      security:
+        - {}
+        - cookieSesion: []
+      parameters:
+        - name: cursor
+          in: query
+          required: false
+          description: "`siguienteCursor` de la página anterior."
+          schema:
+            type: string
+        - name: limite
+          in: query
+          required: false
+          description: Tamaño de página (1–50, por defecto 20).
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Una página de recetas públicas.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PaginaRecetas"
+        "400":
+          $ref: "#/components/responses/SolicitudInvalida"
+        "404":
+          $ref: "#/components/responses/NoEncontrado"
+        "422":
+          $ref: "#/components/responses/Validacion"
+
+  /usuarios/{nick}/colecciones:
+    parameters:
+      - $ref: "#/components/parameters/Nick"
+    get:
+      tags: [colecciones]
+      operationId: listarColeccionesDeUsuario
+      summary: Colecciones públicas de un usuario, de la más reciente a la más vieja
+      description: |
+        Solo las públicas, también para el propio usuario. Paginación por cursor sobre
+        `actualizadaEn`. Perfil inexistente → `404`.
+      security:
+        - {}
+        - cookieSesion: []
+      parameters:
+        - name: cursor
+          in: query
+          required: false
+          description: "`siguienteCursor` de la página anterior."
+          schema:
+            type: string
+        - name: limite
+          in: query
+          required: false
+          description: Tamaño de página (1–100, por defecto 20).
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Una página de colecciones públicas.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PaginaColecciones"
+        "400":
+          $ref: "#/components/responses/SolicitudInvalida"
+        "404":
+          $ref: "#/components/responses/NoEncontrado"
+        "422":
+          $ref: "#/components/responses/Validacion"
+
+  /mis/colecciones:
+    get:
+      tags: [colecciones]
+      operationId: listarMisColecciones
+      summary: Mis colecciones (privadas y públicas), la usada más recientemente primero
+      description: |
+        Paginación por cursor sobre `actualizadaEn` (agregar o quitar recetas también la
+        actualiza). Con `receta`, cada colección trae `contieneReceta` (para "Agregar a
+        colección"). `limite` llega hasta 100, el tope de colecciones por usuario: con
+        `limite=100` entran todas en una página.
+      parameters:
+        - name: receta
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+        - name: cursor
+          in: query
+          required: false
+          description: "`siguienteCursor` de la página anterior."
+          schema:
+            type: string
+        - name: limite
+          in: query
+          required: false
+          description: Tamaño de página (1–100, por defecto 20).
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Una página de colecciones.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PaginaColecciones"
+        "400":
+          $ref: "#/components/responses/SolicitudInvalida"
+        "401":
+          $ref: "#/components/responses/NoAutorizado"
+        "422":
+          $ref: "#/components/responses/Validacion"
+
+  /colecciones:
+    post:
+      tags: [colecciones]
+      operationId: crearColeccion
+      summary: Crea una colección del usuario de la sesión
+      description: |
+        Siempre **privada**. Nombre 1–100 caracteres y descripción hasta 1000 (se recortan
+        los espacios; vacía = `null`). Hasta 100 colecciones por usuario →
+        `422 demasiados_elementos` en el campo `colecciones`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ColeccionEntrada"
+      responses:
+        "201":
+          description: Colección creada.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Coleccion"
+        "400":
+          $ref: "#/components/responses/SolicitudInvalida"
+        "401":
+          $ref: "#/components/responses/NoAutorizado"
+        "422":
+          $ref: "#/components/responses/Validacion"
+
+  /colecciones/{id}:
+    parameters:
+      - $ref: "#/components/parameters/IdColeccion"
+    get:
+      tags: [colecciones]
+      operationId: obtenerColeccion
+      summary: Lee una colección (sin sus recetas)
+      description: |
+        Pública si la colección es pública; si es privada solo la ve su dueño. Si quien
+        pide no la puede ver (o no existe, o está borrada) → `404`.
+      security:
+        - {}
+        - cookieSesion: []
+      responses:
+        "200":
+          description: La colección.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Coleccion"
+        "404":
+          $ref: "#/components/responses/NoEncontrado"
+    put:
+      tags: [colecciones]
+      operationId: actualizarColeccion
+      summary: Cambia nombre, descripción y visibilidad de una colección propia
+      description: |
+        `version` tiene que ser la última leída: si no → `409 conflicto_version` con
+        `detalle.versionActual`. Colección pública ajena → `403`; privada ajena → `404`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ColeccionEdicion"
+      responses:
+        "200":
+          description: Colección actualizada (con la versión nueva).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Coleccion"
+        "400":
+          $ref: "#/components/responses/SolicitudInvalida"
+        "401":
+          $ref: "#/components/responses/NoAutorizado"
+        "403":
+          $ref: "#/components/responses/SinPermiso"
+        "404":
+          $ref: "#/components/responses/NoEncontrado"
+        "409":
+          $ref: "#/components/responses/ConflictoVersion"
+        "422":
+          $ref: "#/components/responses/Validacion"
+    delete:
+      tags: [colecciones]
+      operationId: eliminarColeccion
+      summary: Borra una colección propia (las recetas no se tocan)
+      responses:
+        "204":
+          description: Borrada.
+        "401":
+          $ref: "#/components/responses/NoAutorizado"
+        "403":
+          $ref: "#/components/responses/SinPermiso"
+        "404":
+          $ref: "#/components/responses/NoEncontrado"
+
+  /colecciones/{id}/recetas:
+    parameters:
+      - $ref: "#/components/parameters/IdColeccion"
+    get:
+      tags: [colecciones]
+      operationId: listarRecetasDeColeccion
+      summary: Recetas de una colección, en su orden
+      description: |
+        Misma visibilidad que `GET /colecciones/{id}`. Cada ítem trae la receta si quien
+        mira la puede ver (propia o pública, no borrada); si no, `disponible: false` sin
+        nombre ni datos (R8). `recetaId` de un ítem no disponible solo lo recibe el dueño
+        de la colección (para poder quitarlo).
+      security:
+        - {}
+        - cookieSesion: []
+      parameters:
+        - name: cursor
+          in: query
+          required: false
+          description: "`siguienteCursor` de la página anterior."
+          schema:
+            type: string
+        - name: limite
+          in: query
+          required: false
+          description: Tamaño de página (1–50, por defecto 20).
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Una página de ítems.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PaginaItemsColeccion"
+        "400":
+          $ref: "#/components/responses/SolicitudInvalida"
+        "404":
+          $ref: "#/components/responses/NoEncontrado"
+        "422":
+          $ref: "#/components/responses/Validacion"
+    post:
+      tags: [colecciones]
+      operationId: agregarRecetaAColeccion
+      summary: Agrega una receta al final de una colección propia
+      description: |
+        La receta tiene que ser propia o pública (no borrada) → si no,
+        `422 receta_invalida` en el campo `recetaId`. Hasta 500 recetas por colección →
+        `422 demasiados_elementos` en el campo `recetas`. Idempotente: si ya estaba, `200`
+        sin cambios.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AgregadoColeccion"
+      responses:
+        "200":
+          description: Ya estaba en la colección.
+        "201":
+          description: Agregada.
+        "400":
+          $ref: "#/components/responses/SolicitudInvalida"
+        "401":
+          $ref: "#/components/responses/NoAutorizado"
+        "403":
+          $ref: "#/components/responses/SinPermiso"
+        "404":
+          $ref: "#/components/responses/NoEncontrado"
+        "422":
+          $ref: "#/components/responses/Validacion"
+
+  /colecciones/{id}/recetas/{recetaId}:
+    parameters:
+      - $ref: "#/components/parameters/IdColeccion"
+      - name: recetaId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    delete:
+      tags: [colecciones]
+      operationId: quitarRecetaDeColeccion
+      summary: Quita una receta de una colección propia
+      description: Idempotente (si no estaba, también `204`). Las demás conservan su orden.
+      responses:
+        "204":
+          description: Quitada.
+        "401":
+          $ref: "#/components/responses/NoAutorizado"
+        "403":
+          $ref: "#/components/responses/SinPermiso"
+        "404":
+          $ref: "#/components/responses/NoEncontrado"
+
+  /colecciones/{id}/orden:
+    parameters:
+      - $ref: "#/components/parameters/IdColeccion"
+    put:
+      tags: [colecciones]
+      operationId: moverRecetaEnColeccion
+      summary: Mueve una receta de la colección a otra posición
+      description: |
+        `posicion` empieza en 0 y se acota a la última. Subir/bajar = posición actual ∓ 1.
+        Si la receta no está en la colección → `422 receta_invalida` en `recetaId`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MovimientoColeccion"
+      responses:
+        "204":
+          description: Movida.
+        "400":
+          $ref: "#/components/responses/SolicitudInvalida"
+        "401":
+          $ref: "#/components/responses/NoAutorizado"
+        "403":
+          $ref: "#/components/responses/SinPermiso"
+        "404":
+          $ref: "#/components/responses/NoEncontrado"
+        "422":
+          $ref: "#/components/responses/Validacion"
+
   /buscar/recetas:
     get:
       tags: [busqueda]
@@ -701,6 +1077,20 @@ components:
       schema:
         type: string
         format: uuid
+    IdColeccion:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    Nick:
+      name: nick
+      in: path
+      required: true
+      description: Con o sin `@`.
+      schema:
+        type: string
     Confirmar:
       name: confirmar
       in: query
@@ -1229,6 +1619,134 @@ components:
           items:
             $ref: "#/components/schemas/UsuarioEncontrado"
 
+    PerfilPublico:
+      type: object
+      required: [nick, recetasPublicas, coleccionesPublicas]
+      properties:
+        nick:
+          type: string
+        recetasPublicas:
+          type: integer
+        coleccionesPublicas:
+          type: integer
+
+    Coleccion:
+      type: object
+      required: [id, usuarioId, autor, nombre, descripcion, visibilidad, cantidadRecetas, creadaEn, actualizadaEn, version]
+      properties:
+        id:
+          type: string
+          format: uuid
+        usuarioId:
+          type: string
+          format: uuid
+        autor:
+          $ref: "#/components/schemas/Autor"
+        nombre:
+          type: string
+        descripcion:
+          type: string
+          nullable: true
+        visibilidad:
+          $ref: "#/components/schemas/Visibilidad"
+        cantidadRecetas:
+          type: integer
+          description: Incluye las que quien mira ve como no disponibles.
+        creadaEn:
+          type: string
+          format: date-time
+        actualizadaEn:
+          type: string
+          format: date-time
+        version:
+          type: integer
+        contieneReceta:
+          type: boolean
+          description: Solo en `GET /mis/colecciones?receta=`.
+
+    PaginaColecciones:
+      type: object
+      required: [colecciones, siguienteCursor]
+      properties:
+        colecciones:
+          type: array
+          items:
+            $ref: "#/components/schemas/Coleccion"
+        siguienteCursor:
+          type: string
+          nullable: true
+          description: "`null` = no hay más páginas."
+
+    ColeccionEntrada:
+      type: object
+      required: [nombre]
+      properties:
+        nombre:
+          type: string
+        descripcion:
+          type: string
+          nullable: true
+
+    ColeccionEdicion:
+      type: object
+      required: [nombre, descripcion, visibilidad, version]
+      properties:
+        nombre:
+          type: string
+        descripcion:
+          type: string
+          nullable: true
+        visibilidad:
+          $ref: "#/components/schemas/Visibilidad"
+        version:
+          type: integer
+
+    AgregadoColeccion:
+      type: object
+      required: [recetaId]
+      properties:
+        recetaId:
+          type: string
+          format: uuid
+
+    MovimientoColeccion:
+      type: object
+      required: [recetaId, posicion]
+      properties:
+        recetaId:
+          type: string
+          format: uuid
+        posicion:
+          type: integer
+          minimum: 0
+
+    ItemColeccion:
+      type: object
+      required: [disponible]
+      properties:
+        disponible:
+          type: boolean
+        recetaId:
+          type: string
+          format: uuid
+          description: |
+            Siempre si `disponible`. Si no, solo para el dueño de la colección.
+        receta:
+          $ref: "#/components/schemas/ResultadoReceta"
+
+    PaginaItemsColeccion:
+      type: object
+      required: [recetas, siguienteCursor]
+      properties:
+        recetas:
+          type: array
+          items:
+            $ref: "#/components/schemas/ItemColeccion"
+        siguienteCursor:
+          type: string
+          nullable: true
+          description: "`null` = no hay más páginas."
+
     MediaSubida:
       type: object
       required: [mediaId, ancho, alto]
@@ -1306,7 +1824,7 @@ components:
           schema:
             $ref: "#/components/schemas/Problema"
     SinPermiso:
-      description: "`sin_permiso`: la receta es visible pero no es tuya (R12)."
+      description: "`sin_permiso`: la receta o colección es visible pero no es tuya (R12)."
       content:
         application/problem+json:
           schema:
@@ -1343,6 +1861,11 @@ components:
         `tag_muy_largo`, `demasiados_tags` (campo `tags`), `visibilidad_invalida`,
         `limite_invalido`, `referencia_invalida` y `referencia_propia` (campo del texto,
         ej. `pasos[1].texto`, con `ref`), `demasiadas_referencias` (campo `referencias`).
+        Códigos de colecciones: `nombre_vacio`, `muy_largo` (campos `nombre`, `descripcion`),
+        `visibilidad_invalida`, `limite_invalido`, `receta_invalida` (campo `recetaId`),
+        `posicion_invalida` (campo `posicion`, negativa),
+        `demasiados_elementos` (campo `recetas`: 500 por colección; campo `colecciones`:
+        100 por usuario).
       content:
         application/problem+json:
           schema:

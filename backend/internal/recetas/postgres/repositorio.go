@@ -209,6 +209,73 @@ func (r *Repositorio) ListarDeUsuario(ctx context.Context, usuarioID uuid.UUID, 
 	return out, nil
 }
 
+// ListarPublicasDeUsuario implementa recetas.Repositorio.
+func (r *Repositorio) ListarPublicasDeUsuario(ctx context.Context, usuarioID uuid.UUID, antesDe recetas.Cursor, limite int) ([]recetas.Resumen, error) {
+	filas, err := r.q(ctx).ListarPublicasDeUsuario(ctx, ListarPublicasDeUsuarioParams{
+		UsuarioID:         usuarioID,
+		CursorActualizada: antesDe.ActualizadaEn,
+		CursorID:          antesDe.ID,
+		Limite:            int32(limite), //nolint:gosec // acotado por el servicio
+	})
+	if err != nil {
+		return nil, fmt.Errorf("listar recetas públicas: %w", err)
+	}
+	out := make([]recetas.Resumen, len(filas))
+	for i, f := range filas {
+		out[i] = recetas.Resumen{
+			ID:            f.ID,
+			Nombre:        f.Nombre,
+			Visibilidad:   recetas.Visibilidad(f.Visibilidad),
+			PorcionesBase: int(f.PorcionesBase),
+			Tags:          f.Tags,
+			ActualizadaEn: f.ActualizadaEn,
+			Portada:       portada(f.Portada),
+		}
+	}
+	return out, nil
+}
+
+// ContarPublicasDeUsuario implementa recetas.Repositorio.
+func (r *Repositorio) ContarPublicasDeUsuario(ctx context.Context, usuarioID uuid.UUID) (int, error) {
+	n, err := r.q(ctx).ContarPublicasDeUsuario(ctx, usuarioID)
+	if err != nil {
+		return 0, fmt.Errorf("contar recetas públicas: %w", err)
+	}
+	return int(n), nil
+}
+
+// ResumenesVisibles implementa recetas.Repositorio.
+func (r *Repositorio) ResumenesVisibles(ctx context.Context, viewer uuid.UUID, ids []uuid.UUID) ([]recetas.ResumenDe, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	filas, err := r.q(ctx).ResumenesVisibles(ctx, ResumenesVisiblesParams{Ids: ids, Viewer: viewer})
+	if err != nil {
+		return nil, fmt.Errorf("resúmenes visibles: %w", err)
+	}
+	out := make([]recetas.ResumenDe, len(filas))
+	for i, f := range filas {
+		out[i] = recetas.ResumenDe{
+			ID:            f.ID,
+			UsuarioID:     f.UsuarioID,
+			Nombre:        f.Nombre,
+			PorcionesBase: int(f.PorcionesBase),
+			Tags:          f.Tags,
+			Portada:       portada(f.Portada),
+		}
+	}
+	return out, nil
+}
+
+// portada convierte el mediaId de la primera foto (” si no tiene).
+func portada(s string) *uuid.UUID {
+	p, err := uuid.Parse(s)
+	if err != nil {
+		return nil
+	}
+	return &p
+}
+
 // TagsDeUsuario implementa recetas.Repositorio.
 func (r *Repositorio) TagsDeUsuario(ctx context.Context, usuarioID uuid.UUID, prefijo string, limite int) ([]string, error) {
 	tags, err := r.q(ctx).TagsDeUsuario(ctx, TagsDeUsuarioParams{

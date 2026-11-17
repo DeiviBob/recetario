@@ -372,8 +372,14 @@ type Visibilidad string
 // Confirmar defines model for Confirmar.
 type Confirmar = bool
 
+// IdColeccion defines model for IdColeccion.
+type IdColeccion = openapi_types.UUID
+
 // IdReceta defines model for IdReceta.
 type IdReceta = openapi_types.UUID
+
+// Nick defines model for Nick.
+type Nick = string
 
 // ConflictoVersion Error en formato RFC 9457.
 type ConflictoVersion = Problema
@@ -452,6 +458,15 @@ type CambiarVisibilidadParams struct {
 	Confirmar *Confirmar `form:"confirmar,omitempty" json:"confirmar,omitempty"`
 }
 
+// ListarRecetasDeUsuarioParams defines parameters for ListarRecetasDeUsuario.
+type ListarRecetasDeUsuarioParams struct {
+	// Cursor `siguienteCursor` de la página anterior.
+	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
+
+	// Limite Tamaño de página (1–50, por defecto 20).
+	Limite *int `form:"limite,omitempty" json:"limite,omitempty"`
+}
+
 // CrearRecetaJSONRequestBody defines body for CrearReceta for application/json ContentType.
 type CrearRecetaJSONRequestBody = RecetaEntrada
 
@@ -490,6 +505,9 @@ type ServerInterface interface {
 	// CambiarVisibilidad Pasa una receta propia a privada o pública
 	// (PUT /recetas/{id}/visibilidad)
 	CambiarVisibilidad(w http.ResponseWriter, r *http.Request, id IdReceta, params CambiarVisibilidadParams)
+	// ListarRecetasDeUsuario Recetas públicas de un usuario, de la más reciente a la más vieja
+	// (GET /usuarios/{nick}/recetas)
+	ListarRecetasDeUsuario(w http.ResponseWriter, r *http.Request, nick Nick, params ListarRecetasDeUsuarioParams)
 }
 
 // Unimplemented server implementation that returns http.StatusNotImplemented for each endpoint.
@@ -547,6 +565,12 @@ func (_ Unimplemented) ListarUsadaEn(w http.ResponseWriter, r *http.Request, id 
 // CambiarVisibilidad Pasa una receta propia a privada o pública
 // (PUT /recetas/{id}/visibilidad)
 func (_ Unimplemented) CambiarVisibilidad(w http.ResponseWriter, r *http.Request, id IdReceta, params CambiarVisibilidadParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListarRecetasDeUsuario Recetas públicas de un usuario, de la más reciente a la más vieja
+// (GET /usuarios/{nick}/recetas)
+func (_ Unimplemented) ListarRecetasDeUsuario(w http.ResponseWriter, r *http.Request, nick Nick, params ListarRecetasDeUsuarioParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -931,6 +955,61 @@ func (siw *ServerInterfaceWrapper) CambiarVisibilidad(w http.ResponseWriter, r *
 	handler.ServeHTTP(w, r)
 }
 
+// ListarRecetasDeUsuario operation middleware
+func (siw *ServerInterfaceWrapper) ListarRecetasDeUsuario(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "nick" -------------
+	var nick Nick
+
+	err = runtime.BindStyledParameterWithOptions("simple", "nick", chi.URLParam(r, "nick"), &nick, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "nick", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListarRecetasDeUsuarioParams
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limite" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limite", r.URL.Query(), &params.Limite, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limite"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limite", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListarRecetasDeUsuario(w, r, nick, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 type UnescapedCookieParamError struct {
 	ParamName string
 	Err       error
@@ -1070,6 +1149,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/mis/tags", wrapper.ListarMisTags)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/usuarios/{nick}/recetas", wrapper.ListarRecetasDeUsuario)
 	})
 
 	return r
@@ -1815,6 +1897,77 @@ func (response CambiarVisibilidad422ApplicationProblemPlusJSONResponse) VisitCam
 	return err
 }
 
+type ListarRecetasDeUsuarioRequestObject struct {
+	Nick   Nick `json:"nick"`
+	Params ListarRecetasDeUsuarioParams
+}
+
+type ListarRecetasDeUsuarioResponseObject interface {
+	VisitListarRecetasDeUsuarioResponse(w http.ResponseWriter) error
+}
+
+type ListarRecetasDeUsuario200JSONResponse PaginaRecetas
+
+func (response ListarRecetasDeUsuario200JSONResponse) VisitListarRecetasDeUsuarioResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListarRecetasDeUsuario400ApplicationProblemPlusJSONResponse struct {
+	SolicitudInvalidaApplicationProblemPlusJSONResponse
+}
+
+func (response ListarRecetasDeUsuario400ApplicationProblemPlusJSONResponse) VisitListarRecetasDeUsuarioResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListarRecetasDeUsuario404ApplicationProblemPlusJSONResponse struct {
+	NoEncontradoApplicationProblemPlusJSONResponse
+}
+
+func (response ListarRecetasDeUsuario404ApplicationProblemPlusJSONResponse) VisitListarRecetasDeUsuarioResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListarRecetasDeUsuario422ApplicationProblemPlusJSONResponse struct {
+	ValidacionApplicationProblemPlusJSONResponse
+}
+
+func (response ListarRecetasDeUsuario422ApplicationProblemPlusJSONResponse) VisitListarRecetasDeUsuarioResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 // StrictServerInterface represents all server handlers.
 type StrictServerInterface interface {
 	// ListarMisRecetas Mis recetas (privadas y públicas), de la más reciente a la más vieja
@@ -1844,6 +1997,9 @@ type StrictServerInterface interface {
 	// CambiarVisibilidad Pasa una receta propia a privada o pública
 	// (PUT /recetas/{id}/visibilidad)
 	CambiarVisibilidad(ctx context.Context, request CambiarVisibilidadRequestObject) (CambiarVisibilidadResponseObject, error)
+	// ListarRecetasDeUsuario Recetas públicas de un usuario, de la más reciente a la más vieja
+	// (GET /usuarios/{nick}/recetas)
+	ListarRecetasDeUsuario(ctx context.Context, request ListarRecetasDeUsuarioRequestObject) (ListarRecetasDeUsuarioResponseObject, error)
 }
 
 type StrictHandlerFunc func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error)
@@ -2135,6 +2291,33 @@ func (sh *strictHandler) CambiarVisibilidad(w http.ResponseWriter, r *http.Reque
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(CambiarVisibilidadResponseObject); ok {
 		if err := validResponse.VisitCambiarVisibilidadResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListarRecetasDeUsuario operation middleware
+func (sh *strictHandler) ListarRecetasDeUsuario(w http.ResponseWriter, r *http.Request, nick Nick, params ListarRecetasDeUsuarioParams) {
+	var request ListarRecetasDeUsuarioRequestObject
+
+	request.Nick = nick
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListarRecetasDeUsuario(ctx, request.(ListarRecetasDeUsuarioRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListarRecetasDeUsuario")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListarRecetasDeUsuarioResponseObject); ok {
+		if err := validResponse.VisitListarRecetasDeUsuarioResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

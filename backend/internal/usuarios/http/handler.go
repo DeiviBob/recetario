@@ -85,6 +85,17 @@ func (h *Servidor) ObtenerYo(ctx context.Context, _ ObtenerYoRequestObject) (Obt
 	return ObtenerYo200JSONResponse(usuarioJSON(u)), nil
 }
 
+// ObtenerPerfil devuelve el perfil público de un nick.
+func (h *Servidor) ObtenerPerfil(ctx context.Context, req ObtenerPerfilRequestObject) (ObtenerPerfilResponseObject, error) {
+	p, err := h.servicio.Perfil(ctx, req.Nick)
+	if err != nil {
+		return nil, problemaDe(err)
+	}
+	return ObtenerPerfil200JSONResponse{
+		Nick: string(p.Nick), RecetasPublicas: p.RecetasPublicas, ColeccionesPublicas: p.ColeccionesPublicas,
+	}, nil
+}
+
 func usuarioJSON(u usuarios.Usuario) Usuario {
 	return Usuario{Id: u.ID, Nick: string(u.Nick)}
 }
@@ -116,6 +127,8 @@ func problemaDe(err error) error {
 		return phttp.NuevoProblema(http.StatusConflict, usuarios.Codigo(err), "Ese nick ya está en uso")
 	case errors.Is(err, usuarios.ErrCredencialesInvalidas):
 		return phttp.NuevoProblema(http.StatusUnauthorized, usuarios.Codigo(err), "Nick o contraseña incorrectos")
+	case errors.Is(err, usuarios.ErrPerfilNoEncontrado):
+		return phttp.NuevoProblema(http.StatusNotFound, phttp.CodigoNoEncontrado, "No encontrado")
 	case errors.Is(err, usuarios.ErrNoAutenticado):
 		return phttp.NuevoProblema(http.StatusUnauthorized, usuarios.Codigo(err), "Tenés que ingresar")
 	}

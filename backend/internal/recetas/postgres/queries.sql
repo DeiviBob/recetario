@@ -197,3 +197,32 @@ WHERE eliminado_en IS NULL AND visibilidad = 'publica'
   AND id <> @excluir
 ORDER BY actualizada_en DESC, id DESC
 LIMIT @limite;
+
+-- name: ListarPublicasDeUsuario :many
+-- Perfil público (Fase 6): keyset sobre (actualizada_en, id) con el índice parcial
+-- recetas_usuario_publica. Mismo cursor "infinito" que ListarRecetasDeUsuario.
+SELECT id, nombre, visibilidad, porciones_base, tags, actualizada_en,
+       COALESCE(fotos -> 0 ->> 'mediaId', '')::text AS portada
+FROM recetas
+WHERE usuario_id = @usuario_id
+  AND eliminado_en IS NULL
+  AND visibilidad = 'publica'
+  AND (actualizada_en, id) < (@cursor_actualizada::timestamptz, @cursor_id::uuid)
+ORDER BY actualizada_en DESC, id DESC
+LIMIT @limite;
+
+-- name: ContarPublicasDeUsuario :one
+-- Cantidad del perfil: index-only sobre recetas_usuario_publica (un usuario tiene cientos).
+SELECT count(*)::int AS cantidad
+FROM recetas
+WHERE usuario_id = @usuario_id AND eliminado_en IS NULL AND visibilidad = 'publica';
+
+-- name: ResumenesVisibles :many
+-- Para las colecciones: de los ids pedidos, los que el viewer puede ver (propios o
+-- públicos, no borrados), con lo que muestra una tarjeta. Búsqueda por PK.
+SELECT id, usuario_id, nombre, porciones_base, tags,
+       COALESCE(fotos -> 0 ->> 'mediaId', '')::text AS portada
+FROM recetas
+WHERE id = ANY (@ids::uuid[])
+  AND eliminado_en IS NULL
+  AND (visibilidad = 'publica' OR usuario_id = @viewer);

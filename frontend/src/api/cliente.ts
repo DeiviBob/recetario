@@ -28,6 +28,11 @@ export type MediaSubida = components["schemas"]["MediaSubida"];
 export type PaginaBusqueda = components["schemas"]["PaginaBusqueda"];
 export type ResultadoReceta = components["schemas"]["ResultadoReceta"];
 export type ListaUsuarios = components["schemas"]["ListaUsuarios"];
+export type Coleccion = components["schemas"]["Coleccion"];
+export type PaginaColecciones = components["schemas"]["PaginaColecciones"];
+export type ItemColeccion = components["schemas"]["ItemColeccion"];
+export type PaginaItemsColeccion = components["schemas"]["PaginaItemsColeccion"];
+export type PerfilPublico = components["schemas"]["PerfilPublico"];
 
 /** Error con el problem+json del backend. El front decide el mensaje por `codigo`. */
 export class ErrorDeApi extends Error {

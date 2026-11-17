@@ -202,13 +202,43 @@ real (`busqueda/servicio_test.go`), de punta a punta en Go (`cmd/server/busqueda
 
 ## Fase 6 — Colecciones y perfil público
 
-- [ ] Migraciones `colecciones`, `coleccion_recetas`.
-- [ ] CRUD, agregar/quitar/reordenar, visibilidad (privada por defecto).
-- [ ] Solo se agregan recetas propias o públicas; las que dejan de ser visibles → "no disponible".
-- [ ] `GET /usuarios/{nick}`, `/usuarios/{nick}/recetas`, `/usuarios/{nick}/colecciones`.
-- [ ] Front: `/colecciones`, `/colecciones/:id`, botón "Agregar a colección" en el detalle, `/@:nick`.
+- [x] Migraciones `colecciones`, `coleccion_recetas`.
+- [x] CRUD, agregar/quitar/reordenar, visibilidad (privada por defecto).
+- [x] Solo se agregan recetas propias o públicas; las que dejan de ser visibles → "no disponible".
+- [x] `GET /usuarios/{nick}`, `/usuarios/{nick}/recetas`, `/usuarios/{nick}/colecciones`.
+- [x] Front: `/colecciones`, `/colecciones/:id`, botón "Agregar a colección" en el detalle, `/@:nick`.
+- [x] Agregados acordados: límites (100 colecciones, 500 recetas, nombre 100, descripción 1000);
+      `version` solo en los datos; mover a una posición; agregar, quitar y mover bloquean la
+      colección (test de concurrencia); `/explorar` enlaza a los perfiles.
 
-**Aceptación:** el perfil de otra persona muestra solo sus recetas y colecciones públicas; una colección privada ajena da 404.
+**Aceptación:**
+- [x] El perfil de otra persona muestra solo sus recetas y colecciones públicas.
+- [x] Una colección privada ajena da 404.
+
+✅ Verificado el 2026-11-16. Cada criterio tiene test en el servicio contra Postgres real
+(`colecciones/servicio_test.go`, `recetas/servicio_perfil_test.go`, `usuarios/servicio_perfil_test.go`),
+en HTTP (`colecciones/http/handler_test.go`), de punta a punta en Go con todos los módulos reales
+(`cmd/server/colecciones_test.go`), en Vitest (`features/colecciones/colecciones.test.tsx`,
+`features/perfil/perfil.test.tsx`) y en Playwright con dos personas (`e2e/colecciones.spec.ts`).
+`make lint test` en verde. Visibilidad probada: privada ajena → 404 en lectura, ítems y escrituras
+(igual que inexistente); pública ajena → se lee, escribir → 403; receta privada ajena, borrada o
+inexistente → `422 receta_invalida`; la que deja de ser visible → `{disponible:false}` sin nombre
+(el cuerpo HTTP no contiene el nombre) y con `recetaId` solo para el dueño.
+Concurrencia: 20 agregados en paralelo → `orden` 0..19 sin repetidos y `cantidad_recetas = 20`;
+con 499, dos en paralelo → una queda en 500 y la otra `demasiados_elementos` (5 corridas con `-race`).
+Decisiones: ARQUITECTURA §13.26–29 y §14 (Fase 6).
+`EXPLAIN ANALYZE` (`colecciones/postgres/repositorio_test.go`: 2000 usuarios × 3 colecciones + uno con
+100, una colección de 500; `recetas/postgres/perfil_test.go`: ~42k recetas):
+- Ítems de una colección (primera página y desde el medio): `Index Scan using coleccion_recetas_orden`,
+  sin `Sort`, 0,01 ms. ¿Ya está? / `contieneReceta`: `coleccion_recetas_pkey`, 0,007 ms por colección.
+- Tarjetas de una página (50 ids): `Bitmap Index Scan on recetas_pkey`, 0,08 ms.
+- Mis colecciones con `contieneReceta` (100): `colecciones_usuario_actualizada` + Sort de 100 filas, 0,17 ms.
+- Perfil: recetas públicas (primera página) `Index Scan using recetas_usuario_publica` sin `Sort`, 0,02 ms;
+  página del medio con el cursor como `Index Cond` (bitmap + top-N), 0,09 ms; conteo 0,08 ms; colecciones
+  públicas `colecciones_usuario_publica`, 0,02 ms.
+- Mover de 250 a 0 en la de 500 (251 filas): 0,55 ms; compactar desde 100: 1,6 ms.
+- Con `make seed` (500 usuarios: 216 colecciones, 3434 ítems): todas recorren su índice sin `Sort`,
+  < 0,1 ms.
 
 ---
 

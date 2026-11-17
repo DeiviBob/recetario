@@ -32,9 +32,9 @@ Go API ── usuarios ─ recetas ─ colecciones ─ busqueda ─ media
 
 | Módulo | Responsabilidad | Expone a otros |
 |---|---|---|
-| `usuarios` | registro, login, sesiones, perfil, búsqueda de usuarios, borrado de cuenta | `Autor(ctx, id)` → nick visible; `Sesiones` |
-| `recetas` | CRUD, validación R1–R14, tags, referencias, escalado, copias | `Visibilidad(ctx, viewer, ids)`; `Resumenes(ctx, viewer, ids)` |
-| `colecciones` | colecciones personales, orden, visibilidad | — |
+| `usuarios` | registro, login, sesiones, perfil, búsqueda de usuarios, borrado de cuenta | `NickDe`/`NicksDe(ctx, ids)` → nick visible; `IDPublicoDeNick(ctx, nick)`; `Sesiones` |
+| `recetas` | CRUD, validación R1–R14, tags, referencias, escalado, copias, recetas públicas del perfil | `PuedeVerReceta(ctx, viewer, id)`; `ResumenesVisibles(ctx, viewer, ids)`; `ContarPublicasDe(ctx, id)` |
+| `colecciones` | colecciones personales, orden, visibilidad, colecciones públicas del perfil | `ContarPublicasDe(ctx, id)` |
 | `busqueda` | búsqueda en mis recetas y en públicas, sugerencia de tags | — (lee tablas de recetas vía su propio repositorio de solo lectura) |
 | `media` | subida, redimensionado, entrega con control de visibilidad | `Asociar(ctx, mediaIds, recetaId)` |
 
@@ -42,6 +42,12 @@ Borrado de cuenta (§9) es un caso de uso de `usuarios` que llama a
 `recetas.AnonimizarOEliminarDe(usuarioId, conservarPublicas)` y a
 `colecciones.EliminarDe(usuarioId)` dentro de **una transacción** (el
 `pgx.Tx` viaja en el contexto vía `plataforma/db`).
+
+El perfil público (Fase 6) se reparte por módulo: `GET /usuarios/{nick}` (usuarios, con los
+contadores de recetas y colecciones vía el puerto `usuarios.ContadorPublicas`),
+`/usuarios/{nick}/recetas` (recetas) y `/usuarios/{nick}/colecciones` (colecciones); los
+dos últimos resuelven el nick con `usuarios.IDPublicoDeNick`. usuarios recibe los
+contadores después de crear recetas y colecciones (`UsarContadores`), que dependen de él.
 
 ## 3. Modelo de datos
 
@@ -104,7 +110,8 @@ recetas (
 --   GIN (doc_busqueda)                                    búsqueda propia (filtra usuario_id)
 --   GIN (nombre_busqueda gin_trgm_ops)                    coincidencia parcial de nombre
 --   GIN (tags_busqueda)                                   tag exacto (#salsa)
---   (usuario_id, visibilidad, actualizada_en DESC)        perfil público
+--   (usuario_id, actualizada_en DESC, id DESC) WHERE visibilidad='publica'   perfil público
+--     (recetas_usuario_publica, 00010; reemplaza a recetas_usuario_visibilidad, sin id para el keyset)
 
 receta_referencias (                         -- derivado de [[id|texto]] (spec §2)
   receta_id      uuid → recetas,
@@ -115,15 +122,21 @@ receta_referencias (                         -- derivado de [[id|texto]] (spec �
 -- índice (referenciada_id, receta_id) para "Usada en" (keyset por receta_id) y R7
 
 colecciones (
-  id uuid PK, usuario_id uuid → usuarios, nombre text NOT NULL, descripcion text NULL,
-  visibilidad text NOT NULL DEFAULT 'privada', creada_en, actualizada_en, version int,
-  eliminado_en timestamptz NULL
+  id uuid PK, usuario_id uuid → usuarios,
+  nombre text NOT NULL CHECK (1..100 caracteres), descripcion text NULL CHECK (1..1000),
+  visibilidad text NOT NULL DEFAULT 'privada' CHECK (privada | publica),
+  cantidad_recetas int NOT NULL DEFAULT 0 CHECK (0..500),   -- desnormalizado (tope y listado sin COUNT)
+  creada_en, actualizada_en timestamptz, version int, eliminado_en timestamptz NULL
 )
+-- índices (parciales WHERE eliminado_en IS NULL): (usuario_id, actualizada_en DESC, id DESC)
+--   mis colecciones; el mismo AND visibilidad='publica' para el perfil
 coleccion_recetas (
   coleccion_id uuid → colecciones, receta_id uuid,  -- sin FK dura: puede quedar "no disponible"
-  orden int NOT NULL, agregada_en timestamptz,
-  PRIMARY KEY (coleccion_id, receta_id)
+  orden int NOT NULL CHECK (>= 0),                   -- contiguo 0..n-1 (lo mantiene el servicio)
+  agregada_en timestamptz,
+  PRIMARY KEY (coleccion_id, receta_id)              -- "¿ya está?" y contieneReceta
 )
+-- índice (coleccion_id, orden): ítems en orden con cursor
 
 media (
   id uuid PK, usuario_id uuid → usuarios, receta_id uuid NULL → recetas,  -- NULL = sin receta (todavía o quitada)
@@ -389,15 +402,38 @@ mismas condiciones por campo.
 ## 7. Colecciones
 
 - Personales: cada colección es de un usuario, con `visibilidad` propia
-  (nueva = privada).
-- Se pueden agregar recetas propias o **públicas** de otros. No se puede agregar
-  una privada ajena.
-- Si después una receta deja de ser visible (privada o borrada), en la colección
-  aparece como "receta no disponible" con opción de quitarla.
-- Orden explícito (`orden`), reordenable con `PUT /colecciones/{id}/orden`.
-- En el perfil público `/@nick` se ven sus recetas públicas y sus colecciones
-  públicas. Dentro de una colección pública, quien mira ve solo las recetas que
-  puede ver; el resto, "no disponible".
+  (nueva = privada). Ver = dueño o pública; si no, `404` igual que inexistente. Escribir
+  en una pública ajena → `403 sin_permiso`; privada ajena → `404` (como §13.12).
+- **Límites** (§13.26): hasta 100 colecciones por usuario (`demasiados_elementos` en
+  `colecciones`) y 500 recetas por colección, contando las no disponibles
+  (`demasiados_elementos` en `recetas`). Nombre 1–100 caracteres, descripción hasta 1000
+  (vacía = `null`), recortados y en NFC.
+- Se pueden agregar recetas propias o **públicas** de otros (visibles para el dueño en ese
+  momento). Una privada ajena, borrada o inexistente → `422 receta_invalida` en `recetaId`.
+  Agregar dos veces es idempotente (`200` sin cambios; `201` si se agregó).
+- **"No disponible"** se calcula en cada lectura con `recetas.ResumenesVisibles(viewer, ids)`
+  (una consulta por PK por página): una receta que quien mira no puede ver (privada ajena o
+  borrada) es `{disponible: false}` sin nombre, autor, tags ni portada (R8). El dueño de la
+  colección recibe además `recetaId` (para poder quitarla); otra persona no (no se le
+  confirma que exista). Una receta privada propia en una colección pública: el dueño la ve,
+  el resto "no disponible".
+- **Orden** contiguo 0..n-1: agregar va al final, quitar compacta, `PUT
+  /colecciones/{id}/orden {recetaId, posicion}` mueve una receta (posición acotada a la
+  última; subir/bajar = ±1) con un solo `UPDATE` del rango. Agregar, quitar y mover bloquean
+  la colección (`SELECT … FOR UPDATE`) porque tocan el orden y `cantidad_recetas`: con
+  agregados simultáneos el orden no se repite y el tope se respeta (test de concurrencia).
+  Crear bloquea la fila del usuario (`FOR NO KEY UPDATE`) para el tope de 100.
+- **`version`** solo en `PUT /colecciones/{id}` (nombre, descripción, visibilidad; 409
+  `conflicto_version`). Agregar, quitar y mover no la piden ni la suben (§13.27); sí
+  actualizan `actualizada_en` (la colección sube en "mis colecciones").
+- **Paginación**: "mis colecciones" y el perfil por cursor `(actualizada_en, id)`, `limite`
+  1–100 (el diálogo pide 100 = el tope: todas en una página, con `contieneReceta` si viene
+  `?receta=`). Los ítems de una colección por cursor sobre `orden`, `limite` 1–50.
+- En el perfil público `/@nick` (`GET /usuarios/{nick}`: nick y cantidades) se ven sus
+  recetas públicas y sus colecciones públicas, también cuando mira el dueño. Nick con o sin
+  `@`, sin distinguir mayúsculas; inexistente, eliminado, `anonimo` o con formato inválido →
+  `404`. Dentro de una colección pública, quien mira ve solo las recetas que puede ver; el
+  resto, "no disponible".
 
 ## 8. Media (fotos)
 
@@ -468,8 +504,8 @@ Prefijo `/api/v1`. Autenticación por cookie salvo donde se indica "público".
 | Método y ruta | Qué hace |
 |---|---|
 | `POST /auth/registro` · `POST /auth/ingreso` · `POST /auth/salida` · `GET /auth/yo` | Sesión |
-| `GET /usuarios/{nick}` (público) | Perfil: nick, cantidad de recetas públicas |
-| `GET /usuarios/{nick}/recetas` · `/colecciones` (público) | Lo público de esa persona |
+| `GET /usuarios/{nick}` (público) | Perfil: nick, cantidad de recetas y colecciones públicas |
+| `GET /usuarios/{nick}/recetas` · `/colecciones` (público) | Lo público de esa persona (cursor) |
 | `DELETE /usuarios/yo` | Borrado de cuenta (§9) |
 | `GET /mis/recetas?q=&tag=&cursor=` | Mis recetas (con `q`/`tag`, búsqueda §6) |
 | `GET /mis/tags?prefijo=` | Sugerencias de tags |
@@ -479,12 +515,13 @@ Prefijo `/api/v1`. Autenticación por cookie salvo donde se indica "público".
 | `GET /recetas/referenciables?q=&excluir=` | Autocompletado de `[[` (provisorio hasta la Fase 5) |
 | `POST /recetas/{id}/copias` | Copia propia (basadaEn) |
 | `GET /buscar/recetas?q=&pagina=` (público) · `GET /buscar/usuarios?q=` (público) | Búsqueda (§6; 60/min por IP) |
-| `GET /mis/colecciones` · `POST /colecciones` · `GET/PUT/DELETE /colecciones/{id}` | Colecciones |
-| `POST /colecciones/{id}/recetas` · `DELETE /colecciones/{id}/recetas/{recetaId}` · `PUT /colecciones/{id}/orden` | Contenido |
+| `GET /mis/colecciones?receta=&cursor=` · `POST /colecciones` · `GET/PUT/DELETE /colecciones/{id}` | Colecciones (`GET` público si es pública) |
+| `GET/POST /colecciones/{id}/recetas` · `DELETE /colecciones/{id}/recetas/{recetaId}` · `PUT /colecciones/{id}/orden` | Contenido (§7) |
 | `POST /media` · `GET /media/{id}/{tamano}` | Fotos (§8). `ResumenReceta.portada` = `mediaId` de la primera |
 | `GET /salud` | Healthcheck |
 
-Las escrituras de recetas y colecciones mandan `version`; respuesta `409` si no coincide.
+Las escrituras de recetas y la edición de una colección (`PUT /colecciones/{id}`) mandan
+`version`; respuesta `409` si no coincide. Agregar, quitar y mover recetas de una colección no (§13.27).
 
 **Código generado:** cada operación lleva el tag de su módulo. Hay una config de
 oapi-codegen por tag en `backend/oapi-codegen/<tag>.yaml` (`include-tags`) que genera
@@ -515,12 +552,23 @@ Rutas:
 |---|---|
 | `/ingresar`, `/registro` | Auth |
 | `/` | Mis recetas + buscador propio (`?q=`) + filtro por tag (`?tag=`) |
-| `/explorar` | Búsqueda pública (pestañas Recetas / Usuarios; `?q=&tab=&pagina=` en la URL; 250 ms de espera al escribir). Usuarios sin enlace hasta la Fase 6 |
+| `/explorar` | Búsqueda pública (pestañas Recetas / Usuarios; `?q=&tab=&pagina=` en la URL; 250 ms de espera al escribir). Cada usuario enlaza a `/@nick` |
 | `/recetas/nueva`, `/recetas/:id`, `/recetas/:id/editar` | Editor y detalle (selector −/+ de porciones, "Esta receta usa", "Usada en") |
 | `/tags/:tag` | Recetas con ese tag: "Tuyas" (con sesión) y "Públicas" (de otras personas) |
-| `/colecciones`, `/colecciones/:id` | Mis colecciones / detalle |
-| `/@:nick` | Perfil público |
+| `/colecciones`, `/colecciones/:id` | Mis colecciones (con sesión) / detalle (público si la colección es pública) |
+| `/@nick` | Perfil público (pestañas Recetas / Colecciones, `?tab=`). Se declara como `:arroba`: React Router no admite `@:nick` (el parámetro ocupa todo el segmento) y la página exige el `@` |
 | `/cuenta` | Cerrar sesión, eliminar cuenta |
+
+Colecciones:
+- "Agregar a colección" en el detalle de una receta (propia o pública ajena; sin sesión, enlace
+  para ingresar y volver): diálogo (`role="dialog"`, foco atrapado y devuelto al botón, Escape)
+  con mis colecciones (`?receta=&limite=100`) como casillas tildadas si ya la contienen. Tildar
+  agrega y destildar quita al instante (optimista; si falla vuelve atrás con el error en la
+  fila). "Nueva colección" la crea y le agrega la receta en una sola mutación (sin refetch en
+  el medio). Al cerrar se invalidan las listas de colecciones.
+- Detalle: el dueño edita nombre y descripción (409 → "Recargar"), cambia la visibilidad, borra,
+  sube/baja y quita recetas; "Receta no disponible" sin datos, con "Quitar" solo para el dueño.
+- El autor de una receta o colección y el nick del menú enlazan a `/@nick`.
 
 Editor:
 - Ingredientes y pasos con agregar / quitar / subir / bajar (sin drag & drop en el MVP).
@@ -604,6 +652,18 @@ Editor:
     primero): propias por índice de usuario y después públicas de otros, en ventana o por
     índice como la búsqueda, la más nueva primero (antes: por similitud, 108–141 ms con "sal").
     Decisión confirmada.
+
+26. **Límites de colecciones** (el spec no los fija): 100 colecciones por usuario, 500 recetas
+    por colección (cuentan las no disponibles), nombre 1–100, descripción hasta 1000.
+    Decisión confirmada en la Fase 6.
+27. **`version` solo para los datos de la colección** (nombre, descripción, visibilidad).
+    Agregar, quitar y mover son operaciones puntuales e idempotentes: si llevaran `version`,
+    tildar en el diálogo daría 409 por cualquier cambio hecho en otra pestaña. Se serializan
+    bloqueando la colección. Decisión confirmada en la Fase 6.
+28. **Reordenar mueve una receta a una posición** (`{recetaId, posicion}`) en lugar de mandar
+    la lista entera: funciona con la colección paginada. Decisión confirmada en la Fase 6.
+29. **El id de una receta no disponible solo lo recibe el dueño de la colección** (para quitarla).
+    Otra persona recibe `{disponible: false}` sin nada más.
 
 ## 14. Pendientes / a decidir más adelante
 
@@ -694,3 +754,21 @@ Editor:
   - k6 corre por Docker (`grafana/k6:1.4.2`) contra una API en :8082 sin rate limit (sale de una sola IP).
   - Migraciones 00006–00009: la 00006 quedó con índices que después no alcanzaron; en lugar de
     editarla (ya estaba aplicada en la base de carga) se agregaron 00007–00009.
+- **Fase 6 — decisiones tomadas sobre dudas del doc** (revisar si algo cambia):
+  - §2 decía que recetas exponía `Visibilidad` y `Resumenes`: no existían (solo `PuedeVerReceta`).
+    Se implementó `ResumenesVisibles` (cubre ambas) y se corrigió §2.
+  - §3 no fijaba CHECK, FK ni contador en `colecciones`: se agregaron (00010), con `cantidad_recetas`.
+  - El índice `recetas_usuario_visibilidad` (Fase 2, "perfil público") no tenía `id` para el keyset:
+    00010 crea `recetas_usuario_publica` (parcial) y lo borra (la 00003 no se edita).
+  - El perfil se reparte entre módulos (§2) en lugar de vivir todo en usuarios.
+  - Perfil de `@anonimo`: `404` por ahora (sus recetas llegan en la Fase 7; decidir ahí si se muestra).
+  - Una colección pública muestra a otras personas las no disponibles como "no disponible" (sin id),
+    no las esconde (como dice §7). `cantidadRecetas` las cuenta (es lo que ocupa el tope).
+  - Pasar una colección a privada no pide confirmación (nadie depende de ella como con R7).
+  - El dueño de una colección pública ve un aviso fijo ("las recetas privadas que agregues solo
+    las ves vos"), no una marca por receta: `ResultadoReceta` no trae la visibilidad.
+  - Con conjuntos chicos por usuario (≤ 100 colecciones, cientos de públicas) Postgres elige
+    bitmap + Sort de esas filas en algunas páginas: más barato que el recorrido ordenado (< 0,2 ms).
+  - `make seed` genera colecciones con su propio generador aleatorio (derivado de la semilla): las
+    recetas de `make carga` siguen siendo las mismas que en la Fase 5.
+  - Las colecciones de un usuario eliminado se borran en la Fase 7 (§9 paso 4).

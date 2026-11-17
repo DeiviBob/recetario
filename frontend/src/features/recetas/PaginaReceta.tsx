@@ -7,6 +7,7 @@ import { cantidadMostrada } from "../../shared/reglas/escalado";
 import { claseBotonSecundario } from "../../shared/ui/estilos";
 import { ListaTags } from "../../shared/ui/Tag";
 import { useYo } from "../auth/useYo";
+import { AgregarAColeccion } from "../colecciones/AgregarAColeccion";
 import { useCambiarVisibilidad, useEliminarReceta, useReceta } from "./api";
 import { DialogoEnUso } from "./DialogoEnUso";
 import { detalleEnUso } from "./enUso";
@@ -90,9 +91,12 @@ function Detalle({ receta, esMia }: { receta: Receta; esMia: boolean }) {
           <h1 className="text-3xl font-semibold">{receta.nombre}</h1>
           <EtiquetaVisibilidad visibilidad={receta.visibilidad} />
         </div>
-        <p className="text-sm text-stone-500">por {mostrarNick(receta.autor.nick)}</p>
+        <p className="text-sm text-stone-500">
+          por <Link to={`/@${receta.autor.nick}`} className="hover:text-orange-700">{mostrarNick(receta.autor.nick)}</Link>
+        </p>
         <ListaTags tags={receta.tags} />
         {esMia && <Acciones receta={receta} />}
+        <AgregarAColeccion recetaId={receta.id} nombre={receta.nombre} />
       </header>
 
       <Galeria receta={receta} />

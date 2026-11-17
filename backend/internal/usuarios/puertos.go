@@ -63,6 +63,12 @@ type Hasheador interface {
 	Verificar(ctx context.Context, contrasena, hash string) (bool, error)
 }
 
+// ContadorPublicas cuenta lo público de un usuario para su perfil (lo implementan
+// recetas.Servicio y colecciones.Servicio).
+type ContadorPublicas interface {
+	ContarPublicasDe(ctx context.Context, usuarioID uuid.UUID) (int, error)
+}
+
 // Lo que el módulo expone a la plataforma: el servicio valida sesiones.
 var _ sesion.Validador = (*Servicio)(nil)
 
