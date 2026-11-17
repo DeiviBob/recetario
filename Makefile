@@ -25,10 +25,11 @@ GOLANGCI     := golangci-lint
 OAPI_CONFIGS := $(wildcard backend/oapi-codegen/*.yaml)
 
 .PHONY: help setup db-up db-down migrate migrate-down migration gen back front \
-        test test-back test-front test-e2e lint lint-back lint-front seed carga carga-k6
+        test test-back test-front test-e2e test-e2e-estres lint lint-back lint-front auditar seed \
+        carga carga-migrar carga-k6
 
 help: ## Lista los comandos
-	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-14s %s\n", $$1, $$2}'
+	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-16s %s\n", $$1, $$2}'
 
 setup: ## Descarga dependencias (Go, npm) y el navegador de Playwright
 	cd backend && go mod download && go mod download -modfile=tools/go.mod
@@ -76,7 +77,17 @@ test-e2e: db-up ## e2e con Playwright contra la API real, en la base $(E2E_DB) (
 	docker compose exec -T db psql -U recetario -d postgres -v ON_ERROR_STOP=1 -q \
 		-c 'DROP DATABASE IF EXISTS "$(E2E_DB)" WITH (FORCE)' -c 'CREATE DATABASE "$(E2E_DB)"'
 	$(GO_TOOL) goose -dir migrations postgres "$(E2E_DATABASE_URL)" up
-	cd frontend && E2E_DATABASE_URL="$(E2E_DATABASE_URL)" npm run test:e2e
+	cd frontend && E2E_DATABASE_URL="$(E2E_DATABASE_URL)" npm run test:e2e -- $(E2E_ARGS)
+
+# Las mismas corridas que test-e2e, repetidas (Fase 9: la suite tiene que pasar 5 veces
+# seguidas con 8 workers). E2E_REPETIR y E2E_WORKERS se pueden cambiar.
+E2E_REPETIR ?= 5
+E2E_WORKERS ?= 8
+test-e2e-estres: ## e2e $(E2E_REPETIR) veces seguidas con $(E2E_WORKERS) workers, recreando la base en cada una
+	@for i in $$(seq 1 $(E2E_REPETIR)); do \
+		echo "== corrida $$i de $(E2E_REPETIR)"; \
+		$(MAKE) --no-print-directory test-e2e E2E_ARGS="--workers=$(E2E_WORKERS)" || exit 1; \
+	done
 
 lint: lint-back lint-front ## golangci-lint + eslint + tsc --noEmit
 
@@ -88,6 +99,10 @@ lint-back:
 lint-front:
 	cd frontend && npm run --silent lint && npm run --silent typecheck
 
+auditar: ## Vulnerabilidades conocidas: govulncheck (Go) y npm audit (solo dependencias de producción). Necesita red
+	cd backend && go tool -modfile=tools/go.mod govulncheck ./...
+	cd frontend && npm audit --omit=dev --audit-level=low
+
 seed: ## Datos de prueba en DATABASE_URL (SEED_USUARIOS=500; contraseña: receta-de-prueba-2026)
 	cd backend && DATABASE_URL="$(DATABASE_URL)" SEED_USUARIOS=$(SEED_USUARIOS) go run ./cmd/seed
 
@@ -98,5 +113,8 @@ carga: db-up ## Recrea $(CARGA_DB) con CARGA_USUARIOS=100000 (~2M recetas) para 
 	cd backend && DATABASE_URL="$(CARGA_DATABASE_URL)" SEED_USUARIOS=$(CARGA_USUARIOS) \
 		SEED_DATOS=../carga/datos.json go run ./cmd/seed
 
-carga-k6: ## k6 (Docker) contra una API apuntando a $(CARGA_DB): p95 < 150 ms por endpoint
+carga-migrar: db-up ## Aplica las migraciones pendientes a $(CARGA_DB) sin recrearla
+	$(GO_TOOL) goose -dir migrations postgres "$(CARGA_DATABASE_URL)" up
+
+carga-k6: ## k6 (Docker) contra $(CARGA_DB): toda la app, p95 < 150 ms por endpoint + informe de pg_stat_statements
 	CARGA_DATABASE_URL="$(CARGA_DATABASE_URL)" ./carga/correr.sh

@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"strconv"
 	"strings"
@@ -82,7 +83,7 @@ func TestPlanes_Carga(t *testing.T) {
 	for _, q := range []string{"salsa", "pollo", "torta", "pol", "sal", "salsa de tomate", "torta de chocolate",
 		"pollo al horno", "chipa guasu", "mbeju", "vori vori", "kiveve", "cebolla", "mandioca", "laurel", "comino",
 		"pimienta", "postre", "vegetariano", "queso paraguay", "tomte", "polo", "empanda", "lazaña", "chocolat",
-		"#salsa", "#vegetariano", "#keto", "#limón", "#cocina-paraguaya", "xyzzy"} {
+		"#salsa", "#vegetariano", "#keto", "#limón", "#cocina-paraguaya", "#carga", "#taginexistente", "xyzzy"} {
 		medir("públicas «"+q+"»", func(svc *busqueda.Servicio) error {
 			_, err := svc.Recetas(ctx, "1", q, 1)
 			return err
@@ -103,6 +104,18 @@ func TestPlanes_Carga(t *testing.T) {
 			_, _, err := svc.BuscarMias(ctx, grande, q, "", 1)
 			return err
 		})
+	}
+	// Fase 9, después de 00014: la cuenta con más recetas (en la base de carga hay una con el
+	// tope de 5000, carga_5000; ver PLAN): GET /mis/recetas?q= y ?tag= en la primera y la
+	// última página, y una palabra que no está (recorre las 5000).
+	for _, c := range []struct{ q, tag string }{{"salsa", ""}, {"", "salsa"}, {"", "vegetariano"}, {"xyzzy", ""}} {
+		for _, pagina := range []int{1, 10} {
+			nombre := fmt.Sprintf("mis recetas q=%q tag=%q página %d (usuario con más recetas)", c.q, c.tag, pagina)
+			medir(nombre, func(svc *busqueda.Servicio) error {
+				_, _, err := svc.BuscarMias(ctx, grande, c.q, c.tag, pagina)
+				return err
+			})
+		}
 	}
 	for _, q := range []string{"mar", "gonzalez", "ana_"} {
 		medir("usuarios «"+q+"»", func(svc *busqueda.Servicio) error {

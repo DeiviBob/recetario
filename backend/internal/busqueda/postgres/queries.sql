@@ -108,8 +108,22 @@ WHERE eliminado_en IS NULL AND usuario_id = @usuario_id
 ORDER BY actualizada_en DESC, id DESC
 LIMIT @limite;
 
+-- name: TagPublicasVentana :many
+-- #tag exacto (sin tildes) entre las @ventana públicas más nuevas, como la búsqueda: si
+-- junta @limite después de @desde, son exactamente las primeras. Si no, TagPublicas.
+SELECT r.id, r.nombre, r.usuario_id, r.visibilidad, r.porciones_base, r.tags, r.actualizada_en,
+       COALESCE(r.fotos -> 0 ->> 'mediaId', '')::text AS portada
+FROM (SELECT * FROM recetas
+      WHERE eliminado_en IS NULL AND visibilidad = 'publica'
+      ORDER BY actualizada_en DESC, id DESC
+      LIMIT @ventana) r
+WHERE r.tags_busqueda @> ARRAY[normalizar(@tag::text)]
+ORDER BY r.actualizada_en DESC, r.id DESC
+LIMIT @limite OFFSET @desde;
+
 -- name: TagPublicas :many
--- #tag exacto (sin tildes): recetas_tags_publica o, si es común, recetas_publica_actualizada.
+-- #tag exacto por recetas_tags_publica (el repositorio fuerza el bitmap scan). Sin forzarlo,
+-- con un tag raro el planner recorría recetas_publica_actualizada entera (1,5 s, Fase 9).
 SELECT id, nombre, usuario_id, visibilidad, porciones_base, tags, actualizada_en,
        COALESCE(fotos -> 0 ->> 'mediaId', '')::text AS portada
 FROM recetas

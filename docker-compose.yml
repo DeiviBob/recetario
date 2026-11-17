@@ -6,9 +6,13 @@ services:
     # Memoria de un Postgres administrado chico (ARQUITECTURA §6): con los valores por
     # defecto (128 MB de shared_buffers) la búsqueda sobre 2M de recetas depende del
     # caché de la VM. La VM de Docker tiene que tener al menos 6 GB.
+    # pg_stat_statements (Fase 9): la prueba de carga junta las queries más caras. Solo se
+    # precarga la librería; la extensión la crea carga/correr.sh en la base de carga.
     command: >
       postgres -c shared_buffers=1GB -c effective_cache_size=4GB
       -c work_mem=16MB -c maintenance_work_mem=512MB
+      -c shared_preload_libraries=pg_stat_statements -c pg_stat_statements.track=top
+      -c pg_stat_statements.max=5000
     environment:
       POSTGRES_USER: recetario
       POSTGRES_PASSWORD: recetario

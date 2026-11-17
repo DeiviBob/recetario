@@ -40,7 +40,11 @@ make test         # tests de back y front
 make lint         # golangci-lint + eslint + tsc --noEmit
 make seed         # datos de prueba en la base de dev (SEED_USUARIOS, por defecto 500)
 make carga        # recrea recetario_carga con 100k usuarios (~2M recetas, ~2 min, 4,3 GB)
-make carga-k6     # k6 (Docker) contra recetario_carga: p95 < 150 ms por endpoint
+make carga-migrar # aplica migraciones nuevas a recetario_carga sin recrearla
+make carga-k6     # k6 (Docker) contra recetario_carga: toda la app, p95 < 150 ms por endpoint
+                  # (ingreso < 500 ms) + informe de pg_stat_statements en carga/informe.txt
+make test-e2e-estres # e2e 5 veces seguidas con 8 workers
+make auditar      # govulncheck + npm audit --omit=dev (necesita red)
 ```
 
 Después de tocar `api/openapi.yaml` o cualquier `queries.sql`: `make gen`.

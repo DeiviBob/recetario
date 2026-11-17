@@ -59,6 +59,9 @@ test("nick repetido y reservado", async ({ page }) => {
   await page.getByRole("button", { name: "Crear cuenta" }).click();
   await expect(page.getByTestId("nick-actual")).toBeVisible();
   await page.getByRole("button", { name: "Cerrar sesión" }).click();
+  // Esperar a que la salida termine: si el goto corta el POST /auth/salida en vuelo, la
+  // sesión sigue viva y /registro (solo invitados) redirige a "/" (falló 1 de 5 con 8 workers).
+  await expect(page.getByRole("heading", { name: "Ingresar" })).toBeVisible();
 
   await page.goto("/registro");
   await page.getByLabel("Nick").fill(nick.toUpperCase());

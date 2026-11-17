@@ -36,7 +36,10 @@ async function agregarAColeccion(page: Page, url: string, nombre: string, colecc
     await dialogo.getByLabel("Nueva colección").fill(coleccion);
     await dialogo.getByRole("button", { name: "Crear y agregar" }).click();
   } else {
+    // El tilde es optimista: se espera la respuesta para que el goto de después no corte el POST.
+    const agregada = page.waitForResponse((r) => r.request().method() === "POST" && /\/colecciones\/[^/]+\/recetas$/.test(r.url()));
     await dialogo.getByRole("checkbox", { name: new RegExp(coleccion) }).check();
+    expect((await agregada).ok()).toBe(true);
   }
   await expect(dialogo.getByRole("checkbox", { name: new RegExp(coleccion) })).toBeChecked();
   await dialogo.getByRole("button", { name: "Cerrar" }).click();

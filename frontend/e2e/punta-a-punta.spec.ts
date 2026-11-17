@@ -1,4 +1,4 @@
-import { CONTRASENA, FOTO, expect, persona, revisarA11y, test } from "./fixtures/comun";
+import { CONTRASENA, FOTO, expect, nickUnico, persona, revisarA11y, test } from "./fixtures/comun";
 
 // Criterio de la Fase 9 (docs/PLAN.md), todo por la interfaz y contra la API real, en
 // escritorio y a 375 px: Ana se registra → crea una receta con una referencia y una foto →
@@ -8,7 +8,7 @@ import { CONTRASENA, FOTO, expect, persona, revisarA11y, test } from "./fixtures
 const ancho = (img: unknown) => (img as { naturalWidth: number }).naturalWidth;
 
 test("de punta a punta: registro → receta con referencia y foto → pública → otra persona la busca y la colecciona → borrar la cuenta conservando públicas", async ({ browser }) => {
-  const marca = `k${Date.now().toString(36)}`;
+  const marca = nickUnico("k");
   const bechamel = `Bechamel ${marca}`;
   const salsa = `Salsa crema ${marca}`;
 

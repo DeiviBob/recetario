@@ -234,18 +234,47 @@ func (r *Repositorio) Tag(ctx context.Context, a busqueda.Alcance, tag string, d
 	d, lim := int32(desde), int32(limite) //nolint:gosec // acotados por el servicio
 	var out []busqueda.Fila
 	if a.Publicas {
-		fs, err := q.TagPublicas(ctx, TagPublicasParams{Tag: tag, Desde: d, Limite: lim})
-		if err != nil {
-			return nil, fmt.Errorf("buscar tag: %w", err)
-		}
-		for _, f := range fs {
-			out = append(out, fila(f.ID, f.Nombre, f.UsuarioID, f.Visibilidad, f.PorcionesBase, f.Tags, f.ActualizadaEn, f.Portada))
-		}
-		return out, nil
+		return r.tagPublicas(ctx, tag, d, lim)
 	}
 	fs, err := q.TagMias(ctx, TagMiasParams{UsuarioID: a.Usuario, Tag: tag, Desde: d, Limite: lim})
 	if err != nil {
 		return nil, fmt.Errorf("buscar tag propio: %w", err)
+	}
+	for _, f := range fs {
+		out = append(out, fila(f.ID, f.Nombre, f.UsuarioID, f.Visibilidad, f.PorcionesBase, f.Tags, f.ActualizadaEn, f.Portada))
+	}
+	return out, nil
+}
+
+// tagPublicas, como Nivel: primero la ventana de las más nuevas (tags comunes, < 1 ms) y,
+// si no junta la página, recetas_tags_publica con bitmap scan (tags raros). Sin forzarlo,
+// el planner recorría el índice por fecha esperando juntar la página: 1,5 s con un tag de 5.
+func (r *Repositorio) tagPublicas(ctx context.Context, tag string, desde, limite int32) ([]busqueda.Fila, error) {
+	q := r.q(ctx)
+	var out []busqueda.Fila
+	if !r.soloIndice {
+		ventana := int32(max(VentanaMin, 20*int(desde+limite))) //nolint:gosec // acotado por el servicio
+		fs, err := q.TagPublicasVentana(ctx, TagPublicasVentanaParams{Ventana: ventana, Tag: tag, Desde: desde, Limite: limite})
+		if err != nil {
+			return nil, fmt.Errorf("buscar tag (ventana): %w", err)
+		}
+		for _, f := range fs {
+			out = append(out, fila(f.ID, f.Nombre, f.UsuarioID, f.Visibilidad, f.PorcionesBase, f.Tags, f.ActualizadaEn, f.Portada))
+		}
+		if len(out) >= int(limite) {
+			return out, nil
+		}
+		out = out[:0]
+	}
+	if err := r.exec(ctx, "SET LOCAL enable_indexscan = off", "SET LOCAL enable_seqscan = off"); err != nil {
+		return nil, err
+	}
+	fs, err := q.TagPublicas(ctx, TagPublicasParams{Tag: tag, Desde: desde, Limite: limite})
+	if errR := r.exec(ctx, "SET LOCAL enable_indexscan = on", "SET LOCAL enable_seqscan = on"); err == nil {
+		err = errR
+	}
+	if err != nil {
+		return nil, fmt.Errorf("buscar tag: %w", err)
 	}
 	for _, f := range fs {
 		out = append(out, fila(f.ID, f.Nombre, f.UsuarioID, f.Visibilidad, f.PorcionesBase, f.Tags, f.ActualizadaEn, f.Portada))

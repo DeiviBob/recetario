@@ -1,6 +1,6 @@
 module recetario
 
-go 1.27.2
+go 1.27.4
 
 require (
 	github.com/disintegration/imaging v1.6.2

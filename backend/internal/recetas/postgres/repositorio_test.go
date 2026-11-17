@@ -187,8 +187,38 @@ func TestPlanes_Referencias(t *testing.T) {
 	if !strings.Contains(plan, "recetas_pkey") {
 		t.Errorf("visibles para debe buscar por PK")
 	}
-	plan = explicar("referenciables (q largo)", referenciablesPublicasIndice, nombre[len(nombre)-8:], grande, uuid.Nil, 10)
-	if !strings.Contains(plan, "recetas_nombre_trgm") {
+	// Como la corre el repositorio (ReferenciablesPublicas): bitmap scan forzado en la transacción.
+	explicarForzado := func(nombre, query string, args ...any) string {
+		t.Helper()
+		tx, err := pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tx.Rollback(ctx) }()
+		for _, set := range []string{"SET LOCAL enable_indexscan = off", "SET LOCAL enable_seqscan = off"} {
+			if _, err := tx.Exec(ctx, set); err != nil {
+				t.Fatal(err)
+			}
+		}
+		filas, err := tx.Query(ctx, "EXPLAIN (ANALYZE, BUFFERS) "+query, args...)
+		if err != nil {
+			t.Fatalf("%s: %v", nombre, err)
+		}
+		var plan []string
+		for filas.Next() {
+			var linea string
+			if err := filas.Scan(&linea); err != nil {
+				t.Fatal(err)
+			}
+			plan = append(plan, linea)
+		}
+		filas.Close()
+		texto := strings.Join(plan, "\n")
+		t.Logf("EXPLAIN ANALYZE %s:\n%s", nombre, texto)
+		return texto
+	}
+	plan = explicarForzado("referenciables (q largo, bitmap como en el repositorio)", referenciablesPublicasIndice, nombre[len(nombre)-8:], grande, uuid.Nil, 10)
+	if !strings.Contains(plan, "recetas_nombre_trgm_publica") {
 		t.Errorf("referenciables con q largo debe usar el índice trigram")
 	}
 	plan = explicar("referenciables propias (q corto)", referenciablesPropias, grande, uuid.Nil, "re", 10)

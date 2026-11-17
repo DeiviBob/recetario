@@ -28,7 +28,7 @@ func (c contador) contar(sql string) {
 	switch {
 	case strings.Contains(sql, "Ventana :many"):
 		c.ventana.Add(1)
-	case strings.Contains(sql, "Indice :many"):
+	case strings.Contains(sql, "Indice :many"), strings.Contains(sql, "TagPublicas :many"):
 		c.indice.Add(1)
 	}
 }
@@ -113,6 +113,22 @@ func TestEquivalencia_VentanaEIndice(t *testing.T) {
 		renombrar(p, off, off+14) // y 15 más viejas, fuera de la ventana
 	}
 	renombrar("frontera", 2981, 3001) // 20 dentro (la última, justo la 3000.ª) y 1 afuera
+	// #tag (Fase 9): el mismo borde con tags, y uno raro y viejo (solo por el índice).
+	etiquetar := func(tag string, desde, hasta int) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, `
+			WITH puesto AS (
+			  SELECT id, row_number() OVER (ORDER BY actualizada_en DESC, id DESC) AS n
+			  FROM recetas WHERE eliminado_en IS NULL AND visibilidad = 'publica')
+			UPDATE recetas r SET tags = ARRAY[$1], tags_busqueda = ARRAY[$1]
+			FROM puesto p WHERE r.id = p.id AND p.n BETWEEN $2 AND $3`, tag, desde, hasta); err != nil {
+			t.Fatal(err)
+		}
+	}
+	etiquetar("tagborde", 400, 418) // 19 en la ventana
+	etiquetar("tagborde", 3800, 3814)
+	etiquetar("tagvecino", 500, 520) // 21 en la ventana
+	etiquetar("tagraro", 3900, 3902) // 3, fuera de la ventana
 	if _, err := pool.Exec(ctx, "ANALYZE recetas"); err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +156,8 @@ func TestEquivalencia_VentanaEIndice(t *testing.T) {
 	}
 
 	consultas := []string{"pollo", "pol", "tomate", "salsa de tomate", "torta de chocolate", "vegetariano", "cebolla",
-		"kiveve", "#vegetariano", "#salsa", "bordeuno", "bordedos", "bordetres", "frontera", "inexistentezz"}
+		"kiveve", "#vegetariano", "#salsa", "bordeuno", "bordedos", "bordetres", "frontera", "inexistentezz",
+		"#tagborde", "#tagvecino", "#tagraro", "#taginexistente"}
 	for _, q := range consultas {
 		for pagina := 1; pagina <= busqueda.PaginasMax; pagina++ {
 			a, hayA := buscar(rapido, q, pagina)
@@ -163,13 +180,17 @@ func TestEquivalencia_VentanaEIndice(t *testing.T) {
 	if v, i := camino("bordetres"); v != 1 || i != 0 {
 		t.Errorf("21 en la ventana: tendría que alcanzar la ventana (ventana %d, índice %d)", v, i)
 	}
-	for _, q := range []string{"bordeuno", "bordedos", "frontera"} {
+	if v, i := camino("#tagvecino"); v != 1 || i != 0 {
+		t.Errorf("#tag con 21 en la ventana: tendría que alcanzar la ventana (ventana %d, índice %d)", v, i)
+	}
+	for _, q := range []string{"bordeuno", "bordedos", "frontera", "#tagborde", "#tagraro"} {
 		if _, i := camino(q); i == 0 {
 			t.Errorf("%q (menos de 21 en la ventana): tendría que pasar al índice", q)
 		}
 	}
 	// Y los resultados son los esperados: 34 de "bordeuno" (19 + 15), 21 de "frontera".
-	for q, total := range map[string]int{"bordeuno": 34, "bordedos": 35, "bordetres": 36, "frontera": 21} {
+	for q, total := range map[string]int{"bordeuno": 34, "bordedos": 35, "bordetres": 36, "frontera": 21,
+		"#tagborde": 34, "#tagvecino": 21, "#tagraro": 3} {
 		var n int
 		for pagina := 1; pagina <= 2; pagina++ {
 			ids, _ := buscar(rapido, q, pagina)

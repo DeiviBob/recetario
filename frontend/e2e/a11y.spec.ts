@@ -5,7 +5,17 @@ import { CONTRASENA, crearReceta, expect, nickUnico, persona, registrar, revisar
 // violaciones de axe ni scroll horizontal.
 
 test("pantallas sin sesión: ingresar, registro, explorar y receta pública", async ({ page, browser }) => {
-  await page.goto("/ingresar");
+  // El SPA llega con los headers de seguridad de producción (frontend/seguridad.ts) y la API con los suyos.
+  const doc = await page.goto("/ingresar");
+  const h = doc?.headers() ?? {};
+  expect(h["content-security-policy"]).toContain("script-src 'self';");
+  expect(h["content-security-policy"]).not.toContain("unsafe-inline");
+  expect(h["x-frame-options"]).toBe("DENY");
+  expect(h["referrer-policy"]).toBe("no-referrer");
+  expect(h["x-content-type-options"]).toBe("nosniff");
+  const api = (await page.request.get("/api/v1/salud")).headers();
+  expect(api["content-security-policy"]).toBe("default-src 'none'; frame-ancestors 'none'");
+  expect(api["x-frame-options"]).toBe("DENY");
   await expect(page.getByRole("button", { name: "Ingresar" })).toBeVisible();
   await revisarA11y(page, "ingresar");
   // Con el error de credenciales a la vista.
@@ -20,7 +30,7 @@ test("pantallas sin sesión: ingresar, registro, explorar y receta pública", as
   await revisarA11y(page, "registro");
 
   const ana = await persona(browser, "a11ya");
-  const marca = `k${Date.now().toString(36)}`;
+  const marca = nickUnico("k");
   const url = await crearReceta(ana.page, `Chipa ${marca}`, { publica: true });
 
   await page.goto(`/explorar?q=${encodeURIComponent(`chipa ${marca}`)}`);
@@ -38,7 +48,7 @@ test("pantallas sin sesión: ingresar, registro, explorar y receta pública", as
 });
 
 test("pantallas con sesión: mis recetas, editor, detalle, explorar, tags, colecciones, perfil y cuenta", async ({ page, browser }) => {
-  const marca = `k${Date.now().toString(36)}`;
+  const marca = nickUnico("k");
   const nick = await registrar(page, "a11y");
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
   await revisarA11y(page, "mis recetas vacía");
@@ -110,7 +120,10 @@ test("pantallas con sesión: mis recetas, editor, detalle, explorar, tags, colec
   await dialogo.getByRole("button", { name: "Cerrar" }).click();
   await page.goto(privadaDeBeto);
   await page.getByRole("button", { name: "Agregar a colección" }).click();
+  // El tilde es optimista: se espera la respuesta para que el goto de después no corte el POST.
+  const agregada = page.waitForResponse((r) => r.request().method() === "POST" && /\/colecciones\/[^/]+\/recetas$/.test(r.url()));
   await page.getByRole("dialog").getByRole("checkbox", { name: new RegExp(`Favoritas ${marca}`) }).check();
+  expect((await agregada).ok()).toBe(true);
   await expect(page.getByRole("dialog").getByRole("checkbox", { name: new RegExp(`Favoritas ${marca}`) })).toBeChecked();
   await page.getByRole("dialog").getByRole("button", { name: "Cerrar" }).click();
   await beto.page.goto(privadaDeBeto);
@@ -149,6 +162,9 @@ test("con el teclado: saltar al contenido, menú, ingresar y crear una receta si
   await otra.page.close();
 
   await page.goto("/ingresar");
+  // Hasta que /auth/yo responde, la ruta de invitados muestra "Cargando…" sin el formulario:
+  // con carga, el Tab llegaba antes que el formulario.
+  await expect(page.getByLabel("Nick")).toBeVisible();
   await page.keyboard.press("Tab");
   const saltar = page.getByRole("link", { name: "Saltar al contenido" });
   await expect(saltar).toBeFocused();

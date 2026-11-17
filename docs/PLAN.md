@@ -312,7 +312,129 @@ Verificado:
 
 ## Fase 9 — Pulido
 
-- [ ] Revisar accesibilidad básica (foco, labels, contraste) y vista móvil.
-- [ ] e2e completo: registro → receta con referencia y foto → pública → otro usuario la busca, la agrega a su colección → el primero borra la cuenta conservando públicas.
-- [ ] Revisión de índices con `pg_stat_statements` sobre la carga de k6.
-- [ ] Actualizar `ARQUITECTURA.md` con lo que haya cambiado.
+- [x] Revisar accesibilidad básica (foco, labels, contraste) y vista móvil.
+- [x] e2e completo: registro → receta con referencia y foto → pública → otro usuario la busca, la agrega a su colección → el primero borra la cuenta conservando públicas.
+- [x] Revisión de índices con `pg_stat_statements` sobre la carga de k6.
+- [x] Actualizar `ARQUITECTURA.md` con lo que haya cambiado.
+- [x] Agregados acordados: carga de toda la app con k6 (lecturas y escrituras); headers de seguridad,
+      `make auditar` y revisión de visibilidad de todos los endpoints; axe en los e2e y proyecto
+      `movil` (375 px); suite e2e 5 veces seguidas con 8 workers; barrido global de sesiones
+      vencidas; repaso de ARQUITECTURA §14; `README.md`.
+
+✅ Verificado el 2026-11-17 en la rama `fase-9-pulido`. `make lint test` en verde.
+
+**Seguridad.** Headers en la API (`plataforma/http.EncabezadosSeguridad`, test en `middlewares_test.go`)
+y en el SPA (`frontend/seguridad.ts`, servido por `vite preview`; los e2e fallan ante cualquier
+violación de CSP o error de JS). `make auditar`: govulncheck encontró GO-2026-6859 (`net/http`,
+carrera en `MaxBytesReader`, que usamos) y GO-2026-6809 (`crypto/x509`) en Go 1.27.2 → Go 1.27.4;
+queda GO-2026-5932 (`x/crypto/openpgp`), no alcanzable. `npm audit --omit=dev`: 0.
+Visibilidad: `cmd/server/visibilidad_test.go` recorre todos los GET y las escrituras con id como otra
+persona y sin sesión (tabla en ARQUITECTURA §15.2). Encontró una fuga: el id de una receta oculta
+viajaba en las referencias de una pública → ids de reemplazo para quien no es el autor (§13.37).
+
+**Accesibilidad y celular.** `e2e/a11y.spec.ts` con axe (WCAG 2.2 AA) en ingresar, registro, mis recetas
+(vacía, con datos, sin resultados), editor (con la lista de `[[` abierta y con errores), detalle (con foto,
+referencia y "Usada en"), explorar (recetas y usuarios), tag, colecciones (lista, detalle con una no
+disponible, diálogo), perfil y cada paso de eliminar la cuenta; en escritorio y a 375 px, sin scroll
+horizontal. Teclado: saltar al contenido, foco visible, ingresar y crear una receta sin mouse, foco al
+contenido al navegar. Arreglos: contraste del texto secundario (`stone-500` → `stone-600`), menú en
+dos líneas a 375 px.
+
+**Punta a punta.** `e2e/punta-a-punta.spec.ts` (escritorio y 375 px), todo por la interfaz: Ana se registra,
+crea "Bechamel" y "Salsa crema" con `[[Bechamel]]` y foto, la publica → Beto la busca en Explorar, la abre
+("Esta receta usa", foto) y la agrega a una colección nueva → Ana borra la cuenta con "Sí" → Beto la ve en
+su colección, en la búsqueda y en el detalle como `@anonimo` sin enlace, con referencia y foto; Ana no
+puede ingresar. axe en cada paso principal.
+
+**Estabilidad.** `make test-e2e-estres` (la suite entera, 29 tests, recreando la base en cada corrida, 8 workers):
+la primera tanda falló 1 de 5 (`auth.spec.ts` › "nick repetido y reservado": el test navegaba a
+`/registro` sin esperar que terminara "Cerrar sesión"; el `goto` cortaba el `POST /auth/salida`, la sesión
+seguía y la ruta de invitados redirigía a `/`). Arreglado esperando el resultado de la salida, y lo mismo
+con los tildes optimistas del diálogo de colecciones seguidos de navegación (`a11y.spec.ts`,
+`cuenta.spec.ts`, que tenían la misma carrera latente). Al repetir solo los specs nuevos (`--repeat-each`) salieron dos más: el test de teclado apretaba Tab
+antes de que `/ingresar` mostrara el formulario (la ruta de invitados muestra "Cargando…" hasta que
+responde `/auth/yo`), y la marca `k<Date.now()>` chocaba entre repeticiones que arrancan en el mismo
+milisegundo; arreglados esperando el formulario y con `nickUnico`. Después: a11y + punta a punta
+×10 en los dos proyectos con 8 workers, **80/80**; y la suite entera **15 corridas seguidas sin fallos**
+(3 tandas de `make test-e2e-estres`, ~13,5 s cada corrida).
+
+**Barrido de sesiones vencidas** (agregado): tarea cada hora, lotes de 1000 (`usuarios/servicio_test.go`:
+2702 vencidas de dos usuarios en 3 lotes, una en el tope de 365 días, vigentes intactas). `EXPLAIN ANALYZE`
+(`usuarios/postgres/repositorio_test.go`, 50k sesiones, ~500 vencidas): `Index Scan using sesiones_expira_en`
+(lote) + `Bitmap Index Scan on sesiones_pkey` (borrado), 0,57 ms. Con `IN (…)` era Hash Semi Join +
+Seq Scan de la tabla: se cambió a `= ANY(ARRAY(…))`.
+
+**Carga de toda la app** (`make carga-k6`, `carga/app.js`, `grafana/k6:1.4.2`). Base recreada con `make carga`
+(100.000 usuarios, 1.957.973 recetas, 49.176 colecciones con 810.051 ítems; migraciones al día con
+`make carga-migrar`). 30 s de calentamiento y 3 min medidos, 12 escenarios a la vez, **160 req/s,
+29.088 solicitudes, 0 fallidas, 100 % de checks**. Escrituras (~15 %) con 20 cuentas `k6_*` nuevas; el
+ingreso corre en paralelo con todo lo demás. Corrida final (después de 00014 y del arreglo de `#tag`):
+
+| Endpoint | Tasa | mediana | p95 | p99 | máx |
+|---|---|---|---|---|---|
+| `GET /buscar/recetas` (comunes, raras, tipeo, ingredientes, `#tag` comunes y raros, páginas 1–3) | 40/s | 3,9 | **35,2** | 43,0 | 148,9 |
+| `GET /recetas/{id}` | 24/s | 0,9 | **2,0** | 3,6 | 45,1 |
+| `GET /recetas/{id}?porciones=N` | 11/s | 0,9 | **2,1** | 3,9 | 23,4 |
+| `GET /mis/recetas` · cursor · `?q=` | 15/s | 0,9 · 0,7 · 2,8 | **2,5 · 1,4 · 5,6** | 4,3 · 5,1 · 8,1 | 16,5 · 5,9 · 25,6 |
+| `GET /usuarios/{nick}` · `/recetas` · `/colecciones` | 10/s | 1,4 · 1,2 · 1,6 | **2,9 · 2,8 · 3,2** | 5,6 · 3,8 · 4,9 | 24,9 |
+| `GET /mis/colecciones` · `/colecciones/{id}` · `/recetas` | 10/s | 1,5 · 1,2 · 2,2 | **2,7 · 2,3 · 5,0** | 4,9 · 3,8 · 7,6 | 29,0 |
+| `GET /recetas/{id}/usada-en` (30 % la base que usan 90k) | 5/s | 2,2 | **4,1** | 6,4 | 21,9 |
+| `GET /buscar/usuarios` | 5/s | 9,3 | **17,9** | 22,9 | 40,7 |
+| `POST /recetas` + `PUT /recetas/{id}` | 10/s | 5,1 · 3,2 | **8,4 · 4,7** | 13,0 · 6,3 | 58,7 |
+| `POST /recetas/{id}/copias` | 5/s | 5,9 | **8,9** | 13,0 | 57,0 |
+| `POST` + `DELETE /colecciones/{id}/recetas` | 5/s | 4,5 · 1,9 | **7,8 · 2,8** | 11,3 · 4,5 | 40,0 |
+| `PUT /recetas/{id}/visibilidad` | 3/s | 2,8 | **8,0** | 10,0 | 45,4 |
+| `POST /auth/ingreso` (argon2id, umbral 500 ms) | 2/s | 78,2 | **89,1** | 97,9 | 119,6 |
+
+(ms). El ingreso no frena al resto: los demás p95 son iguales a los de la primera corrida y a los de la
+Fase 5 (búsqueda 32,5 → 35,2 ms con el doble de tráfico total).
+
+**`pg_stat_statements`** (`carga/informe.txt`, reseteado después del calentamiento). Top 10 por tiempo total:
+| # | Query | llamadas | media | máx | total |
+|---|---|---|---|---|---|
+| 1 | `Nivel3Indice` (palabras raras o medianas en el nombre) | 2816 | 12,9 ms | 127,5 | 36,3 s |
+| 2 | `Nivel3Ventana` | 6011 | 1,6 ms | 18,9 | 9,8 s |
+| 3 | `Usuarios` (búsqueda de nicks, trigram) | 901 | 7,6 ms | 31,2 | 6,9 s |
+| 4 | `Nivel2Indice` | 713 | 2,9 ms | 54,0 | 2,1 s |
+| 5 | `Nivel2Ventana` | 713 | 2,1 ms | 5,9 | 1,5 s |
+| 6 | `TagPublicasVentana` | 1465 | 1,0 ms | 10,0 | 1,5 s |
+| 7 | `Nivel1Ventana` | 713 | 1,3 ms | 28,4 | 0,9 s |
+| 8 | `CrearReceta` | 2722 | 0,2 ms | 5,0 | 0,5 s |
+| 9 | `TagPublicas` (índice, tags raros) | 331 | 1,5 ms | 17,8 | 0,5 s |
+| 10 | `AutoresPorIDs` | 9051 | 0,04 ms | 2,5 | 0,4 s |
+
+Todo con 100 % de caché y ninguna tabla leída en secuencia (`seq_scan = 0` en todas). Lo más caro sigue
+siendo la búsqueda pública (ya analizada en la Fase 5); el resto está por debajo de 0,3 ms de media.
+
+**Índices sin uso en la primera corrida** y decisión (criterio: solo se borra si otro índice cubre
+exactamente las mismas consultas, con migración nueva y `EXPLAIN` antes y después):
+| Índice | Tamaño | Qué query lo usa | Decisión |
+|---|---|---|---|
+| `recetas_nombre_trgm` (00003, todas las vigentes) | 70 MB | Ninguna. Las que filtran `nombre_busqueda LIKE` restringen a públicas (`ReferenciablesPublicasIndice`, `Nivel3Indice` → `recetas_nombre_trgm_publica`, las mismas filas) o a un usuario (`ReferenciablesPropias`, `Nivel*Mias` → `recetas_usuario_actualizada`) | **Se borra** (00014): `recetas_nombre_trgm_publica` y `recetas_usuario_actualizada` lo cubren |
+| `recetas_doc` (00003) | 47 MB | Ninguna: `Nivel1Indice` → `recetas_doc_publica`; `Nivel1Mias` → por usuario | **Se borra** (00014): lo cubren `recetas_doc_publica` y `recetas_usuario_actualizada` |
+| `recetas_tags` (00003) | 13 MB | Ninguna: `TagPublicas` → `recetas_tags_publica`; `TagMias`, `TagsDeUsuario` → por usuario | **Se borra** (00014): lo cubren `recetas_tags_publica` y `recetas_usuario_actualizada` |
+| `recetas_tags_publica` (00006) | 5,8 MB | `TagPublicas` con tags raros | **Se queda.** No se usaba porque el planner prefería recorrer `recetas_publica_actualizada` entera: `#carga` (5 recetas) tardaba **1530 ms**. Ahora `#tag` va por ventana y, si no alcanza, por este índice con bitmap: **1,2 ms** (0,03 ms la consulta del índice). En la segunda corrida se usa |
+| `recetas_basada_en_usuario` (00011) | 96 kB | `BloquearRecetasDeCuenta` (BitmapOr) y `ReasignarBasadaEn` (R15): borrado de cuenta | Se queda (k6 no borra cuentas) |
+| `media_pkey`, `media_huerfanas`, `media_clave_pantalla`, `media_usuario` | 8 kB c/u (la base de carga no tiene fotos) | `MediaPorID` / `AsociarMedia` (GET y guardar fotos); `MediaHuerfanas` (limpieza); `BorrarMedia` (archivos compartidos, Fase 8); `LiberarMediaDe` / `TransferirMedia` (borrado de cuenta) | Se quedan (k6 no sube fotos ni borra cuentas; sus `EXPLAIN` están en las Fases 4, 7 y 8) |
+| `busqueda_vocabulario_palabra` | 16 kB | `REFRESH MATERIALIZED VIEW CONCURRENTLY` lo exige (único) | Se queda |
+| `goose_db_version_pkey` | 16 kB | goose | Se queda |
+
+`EXPLAIN ANALYZE` antes y después de 00014 sobre la base de carga (las queries que podían usar los tres
+borrados, con el usuario de 503 recetas): `TagMias #salsa` 0,17 → 0,23 ms, `Nivel3Mias salsa` 0,36 → 0,35,
+`Nivel1Mias cebolla` 0,18 → 0,11, `ReferenciablesPropias sal` 0,05 → 0,03 (las cuatro por
+`recetas_usuario_actualizada`, mismo plan); `ReferenciablesPublicasIndice chipa` 28,6 → 26,5 ms
+(`recetas_nombre_trgm_publica`, mismo plan). Ningún plan cambió. **Índices faltantes:** ninguno; el único
+camino lento (`#tag` raro) tenía índice y no lo usaba.
+
+**Mis recetas con el tope de 5000** (después de 00014; cuenta `carga_5000` generada en la base de carga
+con 5000 recetas tomadas de las existentes, mitad públicas: 525 con "salsa" en el nombre, 821 con
+`#salsa`). Por el servicio (`busqueda/postgres/carga_test.go`), suma de las consultas de la búsqueda:
+| Pedido | página 1 | página 10 | Plan |
+|---|---|---|---|
+| `GET /mis/recetas?q=salsa` | **0,2 ms** | **2,2 ms** | `Index Scan using recetas_usuario_actualizada`, `Index Cond: usuario_id`, filtro por nombre; corta en la página (21 / 201 filas, 170 / 1818 descartadas) |
+| `GET /mis/recetas?tag=salsa` | **0,03 ms** | **0,2 ms** | ídem con `Filter: tags_busqueda @> '{salsa}'` (94 / 1068 descartadas) |
+| `GET /mis/recetas?tag=vegetariano` | 0,06 ms | 0,3 ms | ídem |
+| `GET /mis/recetas?q=xyzzy` (no está: recorre las 5000 en los 3 niveles) | **18,6 ms** | 18,9 ms | ídem, 5000 filas descartadas por nivel (4,6 + 13,3 + 0,7 ms) |
+
+El peor caso de mis recetas es una palabra que no está: 18,9 ms con 5000 recetas (criterio < 150 ms).
+

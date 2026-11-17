@@ -108,10 +108,11 @@ recetas (
 )
 -- índices (todos parciales WHERE eliminado_en IS NULL):
 --   (usuario_id, actualizada_en DESC, id DESC)            mis recetas
---   GIN (doc_busqueda) WHERE visibilidad='publica'        búsqueda pública
---   GIN (doc_busqueda)                                    búsqueda propia (filtra usuario_id)
---   GIN (nombre_busqueda gin_trgm_ops)                    coincidencia parcial de nombre
---   GIN (tags_busqueda)                                   tag exacto (#salsa)
+--   GIN (doc_busqueda) WHERE visibilidad='publica'        búsqueda pública (recetas_doc_publica)
+--   GIN (nombre_busqueda gin_trgm_ops) WHERE visibilidad='publica'   parcial de nombre (00006)
+--   GIN (tags_busqueda) WHERE visibilidad='publica'       tag exacto (#salsa) (00006)
+--   (los mismos tres sin filtro de visibilidad, de 00003, se borraron en 00014: la búsqueda
+--    propia va por recetas_usuario_actualizada y ninguna query los elegía; PLAN Fase 9)
 --   (usuario_id, actualizada_en DESC, id DESC) WHERE visibilidad='publica'   perfil público
 --     (recetas_usuario_publica, 00010; reemplaza a recetas_usuario_visibilidad, sin id para el keyset)
 
@@ -182,6 +183,12 @@ evita joins y escrituras de N filas por guardado. Lo que se necesita buscar
   días fijos y no "un año" para que Go y Postgres coincidan en bisiestos).
   `SesionVigente` exige `expira_en > now()`, el tope y `usuarios.eliminado_en IS NULL`
   (borrar la cuenta invalida las sesiones aunque no se borren las filas).
+- **Barrido de sesiones vencidas** (Fase 9): tarea en el proceso al arrancar y cada hora (con la
+  limpieza de media, `cmd/server/app.go`) que borra las de `expira_en <= now()` de todos los
+  usuarios en lotes de 1000 (`DELETE … WHERE token_hash = ANY(ARRAY(SELECT … LIMIT 1000))`) hasta
+  que un lote sale incompleto. Elige el lote por `sesiones_expira_en` (00013) y lo borra por la PK.
+  No mira `creada_en`: el `CHECK` garantiza `expira_en <= creada_en + 365 días`, así que una sesión
+  que llegó al tope ya tiene `expira_en` vencido (y un `OR` no usaría el índice).
   Elegimos sesiones opacas y no JWT porque hay que poder revocarlas (logout,
   borrado de cuenta) y una búsqueda por PK es barata.
 - **Registro** deja la sesión iniciada. **Ingreso** con una cookie de sesión
@@ -390,7 +397,10 @@ en `busqueda/postgres/queries.sql`.
 palabras de letras y dígitos (el usuario no puede meter operadores de `tsquery` ni
 comodines de `LIKE`); la última es prefijo (`toma` encuentra `tomate`). Las tildes se
 quitan en SQL con `normalizar()`, la misma de las columnas `*_busqueda`. Si `q` empieza
-con `#`, es **tag exacto**: `tags_busqueda @> ARRAY[normalizar(tag)]`, la más nueva primero.
+con `#`, es **tag exacto**: `tags_busqueda @> ARRAY[normalizar(tag)]`, la más nueva primero. En
+las públicas, en los mismos dos caminos que el texto (ventana de las 3000 más nuevas y, si no
+alcanza, `recetas_tags_publica` con bitmap scan): con un solo query el planner recorría todo
+`recetas_publica_actualizada` con un tag raro (1,5 s; Fase 9).
 
 **Prioridad nombre > tags > ingredientes**, un nivel por consulta y en orden: el servicio
 pide el nivel 3 y solo pasa al 2 y al 1 si le faltan resultados para la página.
@@ -633,6 +643,18 @@ Rutas:
 | `/cuenta` | Cerrar sesión, eliminar cuenta (pregunta Sí/No → contraseña → confirmación). El menú enlaza "Cuenta" |
 | `/cuenta/eliminada` | Pública: a donde lleva eliminar la cuenta (primero navega y después descarta la sesión) |
 
+Accesibilidad y celular (Fase 9; WCAG 2.2 AA verificado con axe en los e2e):
+- Enlace "Saltar al contenido" (primer Tab) a `<main id="contenido" tabIndex={-1}>`.
+- Foco visible en todo lo enfocable (`:focus-visible` con contorno naranja en `index.css`; los
+  campos tienen además su anillo).
+- Al cambiar de pantalla el foco pasa al contenido (`useFocoAlNavegar` en `app/Layout.tsx`), salvo
+  que la pantalla nueva ya haya enfocado algo suyo.
+- Texto secundario en `stone-600` (con `stone-500` no llegaba a 4,5:1 sobre el fondo de la opción
+  activa de las listas).
+- El menú se acomoda en dos líneas a 375 px (`flex-wrap`), sin menú desplegable: son 4–5 enlaces.
+- e2e en dos proyectos: `chromium` (escritorio) y `movil` (375 × 812, táctil) para
+  `a11y.spec.ts` y `punta-a-punta.spec.ts`: axe sin violaciones y sin scroll horizontal.
+
 Colecciones:
 - "Agregar a colección" en el detalle de una receta (propia o pública ajena; sin sesión, enlace
   para ingresar y volver): diálogo (`role="dialog"`, foco atrapado y devuelto al botón, Escape)
@@ -768,18 +790,73 @@ Editor:
 36. **La respuesta agrega `basadaEnResuelta`** (`{disponible, nombre?, autor?}` o `null`), como
     `referenciasResueltas` (amplía §13.6). Decisión confirmada en la Fase 8.
 
+37. **Las referencias que quien mira no ve llegan con un id de reemplazo**: para quien no es el
+    autor, cada `[[id|texto]]` a una receta oculta (privada ajena o borrada) pasa a
+    `[[00000000-0000-0000-0000-00000000000n|texto]]` (n = 1, 2… en orden de aparición) en el texto,
+    en `referencias` y como clave de `referenciasResueltas` (`{disponible: false}`). El texto del
+    autor queda (§13.15). El autor recibe los ids reales (los necesita para editar, §13.14). Así la
+    respuesta no lleva el id de una receta que no se ve, como `basadaEn` (§13.4) y las colecciones
+    (§13.29). El id de reemplazo es versión 0: nunca es una receta. Decisión confirmada en la Fase 9.
+
 ## 14. Pendientes / a decidir más adelante
 
-- Cambio de nick y de contraseña (fuera del MVP).
-- Recuperación de contraseña (en el MVP no hay). Opciones para después: códigos de recuperación o email opcional.
+Repaso al cerrar el MVP (Fase 9). Las decisiones de cada fase siguen en §14.4.
+
+### 14.1 Resueltos
+
+- **Barrido global de sesiones vencidas** (duda de la Fase 1): tarea cada hora en el proceso, en
+  lotes de 1000, por el índice `sesiones_expira_en` (00013, §4). Fase 9.
+- **Ids de recetas ocultas en las referencias** (encontrado en la revisión de visibilidad de la
+  Fase 9): quien no es el autor recibe ids de reemplazo (§13.37).
+- **Perfil de `@anonimo`** (Fase 6): `404`, decidido en la Fase 7.
+- **Limpieza de media con archivos compartidos** (Fase 7): el `DELETE` dice si la clave sigue en
+  uso y la última fila borra los archivos (§8, Fase 8).
+- **R7 y "Usada en" con volumen** (Fase 3, "revisar con `make seed`"): medido sobre la base de
+  carga en la Fase 5; el conteo del 409 tiene tope de 1000 (§13.24, 120 → 15 ms).
+- **Autocompletado provisorio de `[[`** (Fase 3): reescrito en la Fase 5 con ventana o índice como
+  la búsqueda (§13.25); sigue en `/recetas/referenciables` porque prioriza las propias.
+- **Base de carga al día**: se recreó en la Fase 9 con todas las migraciones y colecciones; las
+  migraciones nuevas se aplican con `make carga-migrar`.
+- **Vulnerabilidades**: `make auditar` (govulncheck + `npm audit --omit=dev`). En la Fase 9 se subió
+  Go a 1.27.4 por GO-2026-6859 (`net/http`, `MaxBytesReader`) y GO-2026-6809 (`crypto/x509`).
+
+### 14.2 Abiertos en el MVP (riesgo aceptado; ninguno bloquea el lanzamiento)
+
+- **Trabar el ingreso de un nick** con muchas IPs (100/hora por nick, §4). Si pasa: captcha o
+  demora progresiva.
+- **Rate limit en memoria**: con más de una instancia cada una cuenta por su lado (§4 `Limitador`;
+  pasa a Redis con la segunda instancia).
+- **Ciclos de referencias**: dos guardados simultáneos (A→B y B→A) pueden no ver el ciclo, y si
+  se agotan los 5000 caminos no hay aviso. Es un aviso, no bloquea.
+- **Tags con letras como `ø` o `æ`**: la forma sin tildes de Go/TS y la de `unaccent` podrían no
+  coincidir (los casos de `formaBusqueda` coinciden).
+- **Paginación por cursor**: editar una receta mientras se pagina puede moverla de página.
+- **Fotos**: imaging solo lee la orientación EXIF de JPEG; la media de una receta borrada suelta
+  (no la cuenta) queda en disco mientras exista la receta borrada.
+- **Corrector de tipeo**: una palabra nueva tarda hasta una hora en entrar al vocabulario.
+- **Pendiente para el despliegue** (no hay deploy en el MVP): HSTS, `Secure` en la cookie,
+  `X-Forwarded-For` desde el proxy y servir el SPA con sus headers. Ver §15.4.
+
+### 14.3 Después del MVP
+
+- Cambio de nick y de contraseña.
+- Recuperación de contraseña (en el MVP no hay): códigos de recuperación o email opcional.
 - Moderación / denuncias de recetas públicas.
-- Redis (sesiones, rate limit) y S3 cuando haya más de una instancia.
+- Redis (sesiones, rate limit) y S3 (con URL firmadas) cuando haya más de una instancia.
 - App móvil: la API ya es independiente del front; el escalado está documentado para replicarlo.
+- Fotos: redimensionar en el navegador antes de subir; HEIC si aparece un decodificador sin cgo.
+- Búsqueda: motor dedicado (Meilisearch/Typesense) detrás de la misma interfaz si deja de
+  cumplirse el p95 (§6); corrector también en "Mis recetas".
+- Editor: arrastrar y soltar para reordenar; restaurar recetas borradas (el soft delete lo permite,
+  no hay pantalla).
+
+### 14.4 Decisiones por fase
+
 - **Fase 1 — decisiones tomadas sobre dudas del doc** (revisar si algo cambia):
   - "Rate limit por IP y por nick" en el registro: el nick todavía no existe, así que el registro limita solo por IP.
   - Con los límites de §4 sigue siendo posible trabar el ingreso de un nick usando muchas IPs (100/hora). Se acepta en el MVP; si pasa, sumar captcha o demora progresiva.
   - IP del cliente = `RemoteAddr`. Cuando haya un proxy delante (deploy), confiar en `X-Forwarded-For` solo desde la IP del proxy.
-  - Sesiones vencidas: hoy se borran las del usuario cuando ingresa. Falta un barrido periódico global (tarea en el proceso, como la de media huérfana en §8).
+  - Sesiones vencidas: se borran las del usuario cuando ingresa. ~~Falta un barrido periódico global~~ → resuelto en la Fase 9 (§4).
   - `yo` está en la lista de reservados aunque tiene 2 caracteres (< 3, nunca es válido): queda por si cambia el mínimo, porque `/usuarios/yo` es una ruta.
   - La condición del tope de 365 días en `SesionVigente` es redundante con el `CHECK` de la tabla + `expira_en > now()`; queda como defensa.
 - **Fase 2 — decisiones tomadas sobre dudas del doc** (revisar si algo cambia):
@@ -921,3 +998,91 @@ Editor:
     (se resuelve en cada lectura).
   - La salsa de `armarEscenario` (tests de la Fase 7) sigue marcándose "basada en" por SQL: su
     contenido no es una copia. Las copias reales están en `cmd/server/copias_test.go`.
+- **Fase 9 — decisiones tomadas** (revisar si algo cambia):
+  - Los e2e corren contra el build de producción (`vite build` + `vite preview`) con la CSP real, no
+    contra `vite dev` (decisión confirmada). Tarda ~5 s más en arrancar.
+  - Ingreso en la prueba de carga: umbral propio de p95 < 500 ms (argon2id m=64 MiB, t=3; §4). El
+    resto de los endpoints mantiene p95 < 150 ms con el ingreso corriendo en paralelo. Decisión confirmada.
+  - Las escrituras de k6 las hacen 20 cuentas `k6_*` nuevas por corrida y quedan en `recetario_carga`
+    (decisión confirmada).
+  - `pg_stat_statements` se precarga en el Postgres de `docker-compose.yml`; la extensión la crea
+    `carga/correr.sh` en la base de carga (no es una migración: en producción depende del proveedor).
+  - El barrido de sesiones usa `= ANY(ARRAY(…))`: con `IN (…)` el planner borraba con un semi join
+    por hash y Seq Scan de toda la tabla (lo atrapó el test de `EXPLAIN`).
+  - `make auditar` queda fuera de `make lint` porque necesita red.
+  - Revisión de índices: solo se borra un índice si es redundante de verdad (otro cubre las mismas
+    consultas), con migración nueva y `EXPLAIN` antes y después (decisión confirmada). Se borraron
+    `recetas_nombre_trgm`, `recetas_doc` y `recetas_tags` (00014); los demás sin uso en k6 se quedan
+    porque sirven a caminos que k6 no recorre (detalle en PLAN Fase 9).
+  - e2e intermitente (1 de 5 con 8 workers): navegar justo después de "Cerrar sesión" o de un tilde
+    optimista cortaba el pedido en vuelo. Los tests esperan el resultado (la salida o la respuesta
+    del `POST`) antes de navegar; la app no cambia (muestra "Cerrando sesión…" mientras tanto). El
+    test de teclado espera el formulario antes del primer Tab, y las marcas de los specs nuevos usan
+    `nickUnico` (con `Date.now()` solo, dos repeticiones podían coincidir).
+  - `#tag` en las públicas pasó a ventana + índice como la búsqueda (§6): lo encontró la revisión de
+    índices, no k6 (k6 solo pedía tags comunes; ahora también raros).
+  - El menú no se volvió desplegable en el celular: con `flex-wrap` entra en dos líneas y no hay
+    nada que abrir o cerrar.
+
+## 15. Seguridad (Fase 9)
+
+### 15.1 Headers
+
+| Header | API (`plataforma/http.EncabezadosSeguridad`, todas las respuestas) | SPA (`frontend/seguridad.ts`, `vite preview`) |
+|---|---|---|
+| `Content-Security-Policy` | `default-src 'none'; frame-ancestors 'none'` (es JSON o una imagen: no carga nada) | `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'` |
+| `X-Frame-Options` | `DENY` | `DENY` |
+| `Referrer-Policy` | `no-referrer` | `no-referrer` |
+| `X-Content-Type-Options` | `nosniff` | `nosniff` |
+
+- La CSP del SPA no tiene `'unsafe-inline'`: el build de Vite no deja scripts ni estilos en línea,
+  y los `style` de React (listas flotantes) se aplican por CSSOM, que la CSP no frena. `blob:` es
+  para la vista previa de las fotos al subirlas.
+- En `vite dev` la CSP permite `'unsafe-inline'` (el preámbulo de React Refresh y el CSS
+  inyectado) y `ws:` (HMR). Solo en desarrollo.
+- Los e2e corren contra `vite build` + `vite preview` con la CSP real y fallan si el navegador
+  informa una violación de CSP o un error de JavaScript (`e2e/fixtures/comun.ts`).
+- `Referrer-Policy: no-referrer`: los enlaces a recetas no le dicen a otro sitio qué receta se
+  estaba mirando (los ids son de la URL).
+
+### 15.2 Visibilidad: qué ve cada uno
+
+Probado endpoint por endpoint en `cmd/server/visibilidad_test.go` (todos los módulos reales): como
+otra persona y sin sesión, sobre una receta privada (con foto, tags, ingredientes, pasos y
+observaciones con marcas únicas), una borrada que era pública, una pública que referencia a las
+dos, una copia pública de la privada, una colección privada y una pública con la privada y la
+borrada adentro. Ningún cuerpo contiene las marcas ni los ids ocultos.
+
+| Pedido de otra persona (o sin sesión) | Receta privada ajena / borrada | Colección privada ajena |
+|---|---|---|
+| Leer (`GET /recetas/{id}`, `?porciones`, `/usada-en`) | `404` | `404` (`/colecciones/{id}` y `/recetas`) |
+| Foto (`GET /media/{id}/{tamano}`) | `404` | — |
+| Copiar, editar, cambiar visibilidad, borrar | `404` (sin sesión `401`) | editar, agregar, borrar: `404` (sin sesión `401`) |
+| Agregarla a una colección propia | `422 receta_invalida` sin nombre | — |
+| Búsqueda pública, `/mis/recetas`, `/mis/tags`, `/recetas/referenciables`, perfil | no aparece | no aparece |
+| Referenciada desde una pública | `{disponible: false}` con id de reemplazo (§13.37) | — |
+| `basadaEn` de una copia pública | `null` + `{disponible: false}` (§13.4) | — |
+| Dentro de una colección pública | `{disponible: false}` sin id (§13.29) | — |
+| Como dueño de una receta que la privada usa: "Usada en" / `409 receta_en_uso` | no aparece / solo se cuenta en `ocultas` | — |
+| Colección pública ajena: quitar o mover | `403 sin_permiso` | — |
+
+### 15.3 Dependencias
+
+`make auditar`: `govulncheck ./...` (versión fijada en `backend/tools/go.mod`) y
+`npm audit --omit=dev` (solo lo que llega al navegador; las de desarrollo no se publican). Necesita
+red, por eso no está en `make lint`. Estado al cerrar la Fase 9: sin vulnerabilidades alcanzables.
+govulncheck informa una en `golang.org/x/crypto/openpgp` (GO-2026-5932) que el código no usa.
+
+### 15.4 Pendiente para el despliegue
+
+No hay deploy en el MVP. Cuando lo haya:
+
+- **HSTS** (`Strict-Transport-Security: max-age=31536000; includeSubDomains`) en la API y el SPA,
+  solo detrás de HTTPS (en dev rompería `http://localhost`).
+- **`Secure` en la cookie de sesión**: ya se pone con `ENTORNO` distinto de `dev` (§4); verificar
+  que producción corra con `ENTORNO=prod`.
+- **IP del cliente**: hoy es `RemoteAddr` (§4). Detrás de un proxy, tomar `X-Forwarded-For` solo si
+  la conexión viene de la IP del proxy (si no, cualquiera elige su IP y esquiva el rate limit).
+- **Servir el SPA con los mismos headers que `vite preview`**: los de `frontend/seguridad.ts`
+  (`encabezadosProduccion`), más HSTS, y el fallback a `index.html` para las rutas del SPA.
+

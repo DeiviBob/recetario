@@ -714,7 +714,8 @@ type TagPublicasRow struct {
 	Portada       string
 }
 
-// #tag exacto (sin tildes): recetas_tags_publica o, si es común, recetas_publica_actualizada.
+// #tag exacto por recetas_tags_publica (el repositorio fuerza el bitmap scan). Sin forzarlo,
+// con un tag raro el planner recorría recetas_publica_actualizada entera (1,5 s, Fase 9).
 func (q *Queries) TagPublicas(ctx context.Context, arg TagPublicasParams) ([]TagPublicasRow, error) {
 	rows, err := q.db.Query(ctx, tagPublicas, arg.Tag, arg.Desde, arg.Limite)
 	if err != nil {
@@ -724,6 +725,72 @@ func (q *Queries) TagPublicas(ctx context.Context, arg TagPublicasParams) ([]Tag
 	var items []TagPublicasRow
 	for rows.Next() {
 		var i TagPublicasRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Nombre,
+			&i.UsuarioID,
+			&i.Visibilidad,
+			&i.PorcionesBase,
+			&i.Tags,
+			&i.ActualizadaEn,
+			&i.Portada,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const tagPublicasVentana = `-- name: TagPublicasVentana :many
+SELECT r.id, r.nombre, r.usuario_id, r.visibilidad, r.porciones_base, r.tags, r.actualizada_en,
+       COALESCE(r.fotos -> 0 ->> 'mediaId', '')::text AS portada
+FROM (SELECT id, usuario_id, visibilidad, basada_en_receta_id, basada_en_usuario_id, nombre, porciones_base, ingredientes, pasos, observaciones, fotos, tags, tags_busqueda, nombre_busqueda, ingredientes_busqueda, doc_busqueda, creada_en, actualizada_en, version, eliminado_en FROM recetas
+      WHERE eliminado_en IS NULL AND visibilidad = 'publica'
+      ORDER BY actualizada_en DESC, id DESC
+      LIMIT $1) r
+WHERE r.tags_busqueda @> ARRAY[normalizar($2::text)]
+ORDER BY r.actualizada_en DESC, r.id DESC
+LIMIT $4 OFFSET $3
+`
+
+type TagPublicasVentanaParams struct {
+	Ventana int32
+	Tag     string
+	Desde   int32
+	Limite  int32
+}
+
+type TagPublicasVentanaRow struct {
+	ID            uuid.UUID
+	Nombre        string
+	UsuarioID     uuid.UUID
+	Visibilidad   string
+	PorcionesBase int32
+	Tags          []string
+	ActualizadaEn time.Time
+	Portada       string
+}
+
+// #tag exacto (sin tildes) entre las @ventana públicas más nuevas, como la búsqueda: si
+// junta @limite después de @desde, son exactamente las primeras. Si no, TagPublicas.
+func (q *Queries) TagPublicasVentana(ctx context.Context, arg TagPublicasVentanaParams) ([]TagPublicasVentanaRow, error) {
+	rows, err := q.db.Query(ctx, tagPublicasVentana,
+		arg.Ventana,
+		arg.Tag,
+		arg.Desde,
+		arg.Limite,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []TagPublicasVentanaRow
+	for rows.Next() {
+		var i TagPublicasVentanaRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.Nombre,
