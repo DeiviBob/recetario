@@ -38,13 +38,15 @@ type Repositorio interface {
 	// PorIDParaCopiar es PorID con FOR SHARE en la transacción del contexto: mientras se
 	// copia, la receta (y sus fotos) no cambia ni se borra.
 	PorIDParaCopiar(ctx context.Context, id uuid.UUID) (Receta, error)
-	// Actualizar reemplaza el contenido si la versión coincide (R13) y devuelve
-	// la nueva. Si no coincide (o ya no existe) devuelve ErrNoEncontrada.
-	Actualizar(ctx context.Context, id uuid.UUID, version int, c Contenido, ahora time.Time) (int, error)
+	// Actualizar reemplaza el contenido si la versión coincide (R13) y la receta sigue
+	// siendo de dueno (R12), y devuelve la nueva versión. Si no (o ya no existe) devuelve
+	// ErrNoEncontrada.
+	Actualizar(ctx context.Context, id, dueno uuid.UUID, version int, c Contenido, ahora time.Time) (int, error)
 	// CambiarVisibilidad igual que Actualizar, solo para la visibilidad.
-	CambiarVisibilidad(ctx context.Context, id uuid.UUID, version int, v Visibilidad, ahora time.Time) (int, error)
-	// Eliminar hace soft delete. ErrNoEncontrada si ya no estaba.
-	Eliminar(ctx context.Context, id uuid.UUID, ahora time.Time) error
+	CambiarVisibilidad(ctx context.Context, id, dueno uuid.UUID, version int, v Visibilidad, ahora time.Time) (int, error)
+	// Eliminar hace soft delete si sigue siendo de dueno. ErrNoEncontrada si ya no estaba
+	// (o ya no es suya).
+	Eliminar(ctx context.Context, id, dueno uuid.UUID, ahora time.Time) error
 	// ListarDeUsuario devuelve hasta limite recetas anteriores al cursor, de la más reciente a la más vieja.
 	ListarDeUsuario(ctx context.Context, usuarioID uuid.UUID, antesDe Cursor, limite int) ([]Resumen, error)
 	// ListarPublicasDeUsuario es ListarDeUsuario solo con las públicas (perfil, Fase 6).

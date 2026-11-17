@@ -13,6 +13,9 @@ info:
       `415 tipo_contenido_no_soportado`.
 
     Las rutas con sesión responden `401 no_autenticado` si falta o venció.
+
+    Todas las respuestas llevan `Cache-Control: private, no-store` y `Vary: Cookie`
+    (dependen de quién mira), salvo `GET /media/{id}/{tamano}`, que revalida con `ETag`.
 servers:
   - url: /api/v1
 

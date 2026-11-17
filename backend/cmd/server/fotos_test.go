@@ -56,6 +56,7 @@ type resp struct {
 	status  int
 	cuerpo  []byte
 	cookies []*http.Cookie
+	headers http.Header
 }
 
 func (r resp) json(t *testing.T, v any) {
@@ -78,7 +79,7 @@ func (p *pila) hacer(metodo, ruta, tipo string, cuerpo io.Reader, sesionToken st
 	rec := httptest.NewRecorder()
 	p.handler.ServeHTTP(rec, req)
 	b, _ := io.ReadAll(rec.Result().Body)
-	return resp{status: rec.Code, cuerpo: b, cookies: rec.Result().Cookies()}
+	return resp{status: rec.Code, cuerpo: b, cookies: rec.Result().Cookies(), headers: rec.Result().Header}
 }
 
 func (p *pila) json(metodo, ruta string, cuerpo any, token string) resp {

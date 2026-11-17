@@ -51,6 +51,28 @@ func EncabezadosSeguridad(next http.Handler) http.Handler {
 	})
 }
 
+// SinCache marca las respuestas de la API como no almacenables (Cache-Control: private,
+// no-store y Vary: Cookie): casi todas dependen de quién mira (recetas privadas, /mis/*,
+// /auth/yo) y un proxy o CDN que cachee por URL se las serviría a otra persona (R8). Las
+// rutas que empiezan con alguno de los prefijos exceptuados (las fotos, que revalidan con
+// ETag, ARQUITECTURA §8) ponen sus propios headers. Ver ARQUITECTURA §15.1.
+func SinCache(prefijosExceptuados ...string) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			for _, p := range prefijosExceptuados {
+				if strings.HasPrefix(r.URL.Path, p) {
+					next.ServeHTTP(w, r)
+					return
+				}
+			}
+			h := w.Header()
+			h.Set("Cache-Control", "private, no-store")
+			h.Add("Vary", "Cookie")
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
 func imprimible(s string) bool {
 	for _, c := range s {
 		if c < 0x21 || c > 0x7e {

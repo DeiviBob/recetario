@@ -569,7 +569,10 @@ puede reintentar.
 Concurrencia: un guardado o cambio de visibilidad bloquea una sola receta y después su media;
 no pide nada que el borrado tenga antes, así que no hay deadlock. Si gana el guardado, el borrado
 ve lo guardado (una que se acaba de publicar se conserva con "Sí"); si gana el borrado, el
-guardado no encuentra la receta (404) o ya no es suya (403). Un alta de receta o colección espera
+guardado no encuentra la receta (404) o ya no es suya (403): editar, cambiar la visibilidad y
+borrar filtran `usuario_id` en el mismo `UPDATE`, porque anonimizar no sube `version` y la lectura
+del dueño es anterior al bloqueo (revisión independiente, test
+`TestConcurrencia_EscrituraDespuesDeAnonimizarNoLaToca`). Un alta de receta o colección espera
 al borrado y responde 401. Una foto subida en ese instante queda huérfana (limpieza a las 24 h).
 
 **Tiempo**: 5000 recetas (el tope) en ~130 ms en el test y ~330 ms sobre la base de carga de 2M
@@ -834,6 +837,19 @@ Repaso al cerrar el MVP (Fase 9). Las decisiones de cada fase siguen en §14.4.
 - **Fotos**: imaging solo lee la orientación EXIF de JPEG; la media de una receta borrada suelta
   (no la cuenta) queda en disco mientras exista la receta borrada.
 - **Corrector de tipeo**: una palabra nueva tarda hasta una hora en entrar al vocabulario.
+- **Riesgos aceptados en la revisión independiente** (después de la Fase 9):
+  - **R7 y §13.16 sin bloqueo contra guardados ajenos**: si otra persona guarda una referencia nueva
+    mientras el dueño borra la receta (o la hace privada) sin `confirmar`, el chequeo de "en uso" no
+    la ve y no se pide confirmación; la referencia queda "no disponible". Arreglarlo leyendo las
+    referencias nuevas `FOR SHARE` en `validarReferencias` abre un deadlock entre dos guardados que
+    se referencian mutuamente (X→Y y Y→X a la vez). Igual que los ciclos de arriba: es un aviso.
+  - **`ocultas` del aviso de ciclo** (R6) deja inferir que una privada ajena del camino usa la
+    receta del autor: es consistente con las `ocultas` de R7 (§13.15), que ya cuentan las privadas
+    ajenas que la usan.
+  - **Una cuenta eliminada se puede detectar**: su perfil da `404` y registrar su nick da `409
+    nick_tomado`. Es consecuencia de no liberar nicks (§9, evita suplantaciones).
+  - **`usuarioId` es un UUIDv7**: cualquier receta pública trae el del autor (y `basadaEn.usuarioId`),
+    y con él el milisegundo del registro. Se arregla después del MVP (§14.3).
 - **Pendiente para el despliegue** (no hay deploy en el MVP): HSTS, `Secure` en la cookie,
   `X-Forwarded-For` desde el proxy y servir el SPA con sus headers. Ver §15.4.
 
@@ -849,6 +865,8 @@ Repaso al cerrar el MVP (Fase 9). Las decisiones de cada fase siguen en §14.4.
   cumplirse el p95 (§6); corrector también en "Mis recetas".
 - Editor: arrastrar y soltar para reordenar; restaurar recetas borradas (el soft delete lo permite,
   no hay pantalla).
+- Respuestas: reemplazar `usuarioId` (y `basadaEn.usuarioId`) por `esMia` para no exponer ids de
+  usuario con fecha de registro (§14.2). Cambia el contrato: `openapi.yaml` primero.
 
 ### 14.4 Decisiones por fase
 
@@ -1034,6 +1052,12 @@ Repaso al cerrar el MVP (Fase 9). Las decisiones de cada fase siguen en §14.4.
 | `X-Frame-Options` | `DENY` | `DENY` |
 | `Referrer-Policy` | `no-referrer` | `no-referrer` |
 | `X-Content-Type-Options` | `nosniff` | `nosniff` |
+| `Cache-Control` + `Vary` | `private, no-store` + `Vary: Cookie` (`plataforma/http.SinCache`), salvo `GET /media/{id}/{tamano}` (`private, no-cache` + `ETag`, §8) | — |
+
+- `SinCache`: casi todo lo que responde la API depende de quién mira (recetas privadas, `/mis/*`,
+  `/auth/yo`); un CDN o proxy que cachee por URL (la cookie no es parte de la clave) se lo serviría
+  a otra persona (R8), y el navegador no lo guarda para "atrás" después de cerrar sesión. Los
+  errores ya llevaban `no-store` (`Escribir`).
 
 - La CSP del SPA no tiene `'unsafe-inline'`: el build de Vite no deja scripts ni estilos en línea,
   y los `style` de React (listas flotantes) se aplican por CSSOM, que la CSP no frena. `blob:` es

@@ -500,13 +500,30 @@ func (s *Servicio) propia(ctx context.Context, usuario uuid.UUID, autenticado bo
 	return r, nil
 }
 
-// conflicto arma el 409 con la versión vigente (o 404 si la borraron mientras tanto).
-func (s *Servicio) conflicto(ctx context.Context, id uuid.UUID) error {
+// conflicto explica por qué una escritura no tocó ninguna fila: 404 si la borraron
+// mientras tanto, 403 si ya no es de usuario (el borrado de cuenta la pasó a anonimo,
+// ARQUITECTURA §9) o 409 con la versión vigente.
+func (s *Servicio) conflicto(ctx context.Context, usuario, id uuid.UUID) error {
 	r, err := s.repo.PorID(ctx, id)
 	if err != nil {
 		return err
 	}
+	if r.UsuarioID != usuario {
+		if !r.PuedeVer(usuario, true) {
+			return ErrNoEncontrada
+		}
+		return ErrSinPermiso
+	}
 	return &ConflictoVersion{VersionActual: r.Version}
+}
+
+// conflictoBorrado es conflicto para Eliminar, que no lleva version: 404 si ya no está,
+// 403 si ya no es de usuario.
+func (s *Servicio) conflictoBorrado(ctx context.Context, usuario, id uuid.UUID) error {
+	if err := s.conflicto(ctx, usuario, id); !errors.Is(err, ErrConflictoVersion) {
+		return err
+	}
+	return ErrNoEncontrada
 }
 
 // Actualizar reemplaza el contenido de una receta propia si version coincide (R13).
@@ -532,8 +549,8 @@ func (s *Servicio) Actualizar(ctx context.Context, usuario uuid.UUID, autenticad
 		if r.Version != version {
 			return &ConflictoVersion{VersionActual: r.Version}
 		}
-		if _, err := s.repo.Actualizar(ctx, id, version, listo, s.ahora()); errors.Is(err, ErrNoEncontrada) {
-			return s.conflicto(ctx, id)
+		if _, err := s.repo.Actualizar(ctx, id, usuario, version, listo, s.ahora()); errors.Is(err, ErrNoEncontrada) {
+			return s.conflicto(ctx, usuario, id)
 		} else if err != nil {
 			return err
 		}
@@ -588,8 +605,8 @@ func (s *Servicio) CambiarVisibilidad(ctx context.Context, usuario uuid.UUID, au
 				return err
 			}
 		}
-		if _, err := s.repo.CambiarVisibilidad(ctx, id, version, v, s.ahora()); errors.Is(err, ErrNoEncontrada) {
-			return s.conflicto(ctx, id)
+		if _, err := s.repo.CambiarVisibilidad(ctx, id, usuario, version, v, s.ahora()); errors.Is(err, ErrNoEncontrada) {
+			return s.conflicto(ctx, usuario, id)
 		} else if err != nil {
 			return err
 		}
@@ -611,7 +628,12 @@ func (s *Servicio) Eliminar(ctx context.Context, usuario uuid.UUID, autenticado 
 				return err
 			}
 		}
-		return s.repo.Eliminar(ctx, id, s.ahora())
+		if err := s.repo.Eliminar(ctx, id, usuario, s.ahora()); errors.Is(err, ErrNoEncontrada) {
+			return s.conflictoBorrado(ctx, usuario, id)
+		} else if err != nil {
+			return err
+		}
+		return nil
 	})
 }
 

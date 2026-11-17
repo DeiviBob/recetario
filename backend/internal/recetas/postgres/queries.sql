@@ -30,7 +30,8 @@ FROM recetas
 WHERE id = @id AND eliminado_en IS NULL;
 
 -- name: ActualizarReceta :one
--- R13: solo actualiza si la versión coincide. 0 filas → conflicto (o ya no existe).
+-- R13: solo actualiza si la versión coincide. 0 filas → conflicto (o ya no existe, o ya no
+-- es del usuario: el borrado de cuenta la pasó a anonimo sin subir version, R12/§9).
 UPDATE recetas SET
   nombre = @nombre,
   porciones_base = @porciones_base,
@@ -44,7 +45,7 @@ UPDATE recetas SET
   ingredientes_busqueda = normalizar(@ingredientes_busqueda::text),
   actualizada_en = @actualizada_en,
   version = version + 1
-WHERE id = @id AND version = @version AND eliminado_en IS NULL
+WHERE id = @id AND usuario_id = @usuario_id AND version = @version AND eliminado_en IS NULL
 RETURNING version;
 
 -- name: CambiarVisibilidad :one
@@ -52,12 +53,13 @@ UPDATE recetas SET
   visibilidad = @visibilidad,
   actualizada_en = @actualizada_en,
   version = version + 1
-WHERE id = @id AND version = @version AND eliminado_en IS NULL
+WHERE id = @id AND usuario_id = @usuario_id AND version = @version AND eliminado_en IS NULL
 RETURNING version;
 
 -- name: EliminarReceta :execrows
+-- Con usuario_id: si el borrado de cuenta la anonimizó mientras tanto, no se toca (R12).
 UPDATE recetas SET eliminado_en = @eliminado_en::timestamptz
-WHERE id = @id AND eliminado_en IS NULL;
+WHERE id = @id AND usuario_id = @usuario_id AND eliminado_en IS NULL;
 
 -- name: ListarRecetasDeUsuario :many
 -- Keyset sobre (actualizada_en, id) con el índice recetas_usuario_actualizada.

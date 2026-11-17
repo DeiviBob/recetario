@@ -1,7 +1,7 @@
 // Referencias a otras recetas: `[[<uuid>|<texto>]]` (spec §2, ARQUITECTURA §5).
 // Misma regla que backend/internal/recetas/dominio_referencias.go; ambas pasan
 // testdata/compartido/referencias.json.
-import { largoEnCaracteres } from "./texto";
+import { largoEnCaracteres, recortarComoGo } from "./texto";
 
 /** Largo máximo del texto visible (en caracteres, ya recortado). */
 export const REF_TEXTO_MAX = 100;
@@ -19,14 +19,6 @@ export interface Parseo {
 const UUID = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
 const UUID_NULO = "00000000-0000-0000-0000-000000000000";
 
-// Los mismos espacios que `unicode.IsSpace` de Go (`strings.TrimSpace`). El `\s`
-// de JS difiere: incluye U+FEFF y no incluye U+0085.
-const ESPACIO = "[\\t\\n\\v\\f\\r \\u0085\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000]";
-const BORDES = new RegExp(`^${ESPACIO}+|${ESPACIO}+$`, "gu");
-
-function recortar(s: string): string {
-  return s.replace(BORDES, "");
-}
 
 export function parsearReferencias(texto: string): Parseo {
   const patron = new RegExp(`\\[\\[(${UUID})\\|([^\\[\\]|]*)\\]\\]`, "g");
@@ -44,7 +36,7 @@ export function parsearReferencias(texto: string): Parseo {
   let desde = 0;
   for (const m of texto.matchAll(patron)) {
     const id = (m[1] ?? "").toLowerCase();
-    const visible = recortar(m[2] ?? "");
+    const visible = recortarComoGo(m[2] ?? "");
     if (visible === "" || largoEnCaracteres(visible) > REF_TEXTO_MAX || id === UUID_NULO) continue;
     comun(texto.slice(desde, m.index));
     segmentos.push({ ref: id, texto: visible });

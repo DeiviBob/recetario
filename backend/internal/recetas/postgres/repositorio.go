@@ -152,13 +152,14 @@ func recetaDeFila(f RecetaPorIDRow) (recetas.Receta, error) {
 }
 
 // Actualizar implementa recetas.Repositorio.
-func (r *Repositorio) Actualizar(ctx context.Context, id uuid.UUID, version int, c recetas.Contenido, ahora time.Time) (int, error) {
+func (r *Repositorio) Actualizar(ctx context.Context, id, dueno uuid.UUID, version int, c recetas.Contenido, ahora time.Time) (int, error) {
 	j, err := codificar(c)
 	if err != nil {
 		return 0, err
 	}
 	v, err := r.q(ctx).ActualizarReceta(ctx, ActualizarRecetaParams{
 		ID:                   id,
+		UsuarioID:            dueno,
 		Version:              int32(version), //nolint:gosec // versión leída de la base
 		Nombre:               c.Nombre,
 		PorcionesBase:        int32(c.PorcionesBase), //nolint:gosec // validado ≤ PorcionesMax
@@ -177,9 +178,10 @@ func (r *Repositorio) Actualizar(ctx context.Context, id uuid.UUID, version int,
 }
 
 // CambiarVisibilidad implementa recetas.Repositorio.
-func (r *Repositorio) CambiarVisibilidad(ctx context.Context, id uuid.UUID, version int, vis recetas.Visibilidad, ahora time.Time) (int, error) {
+func (r *Repositorio) CambiarVisibilidad(ctx context.Context, id, dueno uuid.UUID, version int, vis recetas.Visibilidad, ahora time.Time) (int, error) {
 	v, err := r.q(ctx).CambiarVisibilidad(ctx, CambiarVisibilidadParams{
 		ID:            id,
+		UsuarioID:     dueno,
 		Version:       int32(version), //nolint:gosec // versión leída de la base
 		Visibilidad:   string(vis),
 		ActualizadaEn: ahora,
@@ -191,8 +193,8 @@ func (r *Repositorio) CambiarVisibilidad(ctx context.Context, id uuid.UUID, vers
 }
 
 // Eliminar implementa recetas.Repositorio.
-func (r *Repositorio) Eliminar(ctx context.Context, id uuid.UUID, ahora time.Time) error {
-	n, err := r.q(ctx).EliminarReceta(ctx, EliminarRecetaParams{ID: id, EliminadoEn: ahora})
+func (r *Repositorio) Eliminar(ctx context.Context, id, dueno uuid.UUID, ahora time.Time) error {
+	n, err := r.q(ctx).EliminarReceta(ctx, EliminarRecetaParams{ID: id, UsuarioID: dueno, EliminadoEn: ahora})
 	if err != nil {
 		return fmt.Errorf("eliminar receta: %w", err)
 	}

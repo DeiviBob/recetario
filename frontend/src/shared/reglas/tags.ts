@@ -1,6 +1,6 @@
 // Tags de una receta (spec §3, ARQUITECTURA §5). Misma lógica que
 // backend/internal/recetas/dominio_tags.go; ambas pasan testdata/compartido/tags.json.
-import { largoEnCaracteres } from "./texto";
+import { ESPACIO_GO, largoEnCaracteres, recortarComoGo } from "./texto";
 
 export const TAGS_MAX = 20;
 export const TAG_LARGO_MAX = 30;
@@ -8,7 +8,8 @@ export const TAG_LARGO_MAX = 30;
 export type ErrorTags = "tag_muy_largo" | "demasiados_tags";
 export type ResultadoTags = { ok: true; tags: string[] } | { ok: false; error: ErrorTags };
 
-const ES_SEPARADOR = /^[\s_-]$/u;
+// Separadores: los espacios de `unicode.IsSpace` de Go (no `\s`: difiere en U+FEFF y U+0085), `_` y `-`.
+const ES_SEPARADOR = new RegExp(`^(?:${ESPACIO_GO}|[_-])$`, "u");
 const ES_LETRA_O_DIGITO = /^[\p{L}\p{Nd}]$/u;
 
 /**
@@ -17,7 +18,7 @@ const ES_LETRA_O_DIGITO = /^[\p{L}\p{Nd}]$/u;
  * recortar guiones. Puede devolver "" (el tag se ignora). No valida el largo.
  */
 export function normalizarTag(entrada: string): string {
-  const s = entrada.normalize("NFC").trim().replace(/^#+/u, "").toLowerCase();
+  const s = recortarComoGo(entrada.normalize("NFC")).replace(/^#+/u, "").toLowerCase();
   let salida = "";
   let guionPendiente = false;
   for (const c of s) {

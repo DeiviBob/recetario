@@ -42,8 +42,9 @@ func NuevoRouter(logger *slog.Logger, opc Opciones, montajes ...Montaje) http.Ha
 	// Orden: los headers de seguridad antes que nada (también en un 500 o un 404),
 	// después el request id (lo usan los logs), el log de acceso afuera
 	// del recover para registrar también los 500 por panic. CSRF antes que la
-	// sesión: una escritura de un origen ajeno ni siquiera toca la base.
-	r.Use(EncabezadosSeguridad, RequestID, LogAcceso(logger), Recuperar(logger),
+	// sesión: una escritura de un origen ajeno ni siquiera toca la base. Nada de la API
+	// se cachea salvo las fotos (SinCache, §15.1).
+	r.Use(EncabezadosSeguridad, SinCache(media+"/"), RequestID, LogAcceso(logger), Recuperar(logger),
 		Timeout(PlazoSolicitud, esSubidaDeMedia), LimiteCuerpo(LimiteCuerpoBytes, media),
 		IP, ProtegerEscrituras(opc.OrigenesPermitidos, media))
 	r.Use(opc.Middlewares...)

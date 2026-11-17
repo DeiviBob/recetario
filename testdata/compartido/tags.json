@@ -48,6 +48,42 @@
       ]
     },
     {
+      "nombre": "U+00A0 (espacio duro) → guion",
+      "entrada": [
+        "cocina paraguaya"
+      ],
+      "esperado": [
+        "cocina-paraguaya"
+      ]
+    },
+    {
+      "nombre": "U+0085 es espacio (como en Go) → guion",
+      "entrada": [
+        "pandulce"
+      ],
+      "esperado": [
+        "pan-dulce"
+      ]
+    },
+    {
+      "nombre": "U+FEFF no es espacio: se descarta sin cortar",
+      "entrada": [
+        "pan﻿dulce"
+      ],
+      "esperado": [
+        "pandulce"
+      ]
+    },
+    {
+      "nombre": "espacios Unicode en los bordes y en el medio",
+      "entrada": [
+        "　sin gluten　"
+      ],
+      "esperado": [
+        "sin-gluten"
+      ]
+    },
+    {
       "nombre": "colapsa y recorta guiones",
       "entrada": [
         "--pan--de--"

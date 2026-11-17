@@ -240,3 +240,26 @@ func TestEncabezadosSeguridad(t *testing.T) {
 		})
 	}
 }
+
+func TestSinCacheEnLaAPISalvoFotos(t *testing.T) {
+	h := SinCache("/api/v1/media/")(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/api/v1/media/") {
+			w.Header().Set("Cache-Control", "private, no-cache")
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	for _, c := range []struct{ ruta, cache, vary string }{
+		{"/api/v1/recetas/x", "private, no-store", "Cookie"},
+		{"/api/v1/auth/yo", "private, no-store", "Cookie"},
+		{"/api/v1/media", "private, no-store", "Cookie"}, // POST /media responde JSON
+		{"/api/v1/media/x/miniatura", "private, no-cache", ""},
+	} {
+		res := hacer(t, h, httptest.NewRequest(http.MethodGet, c.ruta, nil))
+		if got := res.Header.Get("Cache-Control"); got != c.cache {
+			t.Errorf("%s: Cache-Control = %q, se esperaba %q", c.ruta, got, c.cache)
+		}
+		if got := res.Header.Get("Vary"); got != c.vary {
+			t.Errorf("%s: Vary = %q, se esperaba %q", c.ruta, got, c.vary)
+		}
+	}
+}

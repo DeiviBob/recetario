@@ -1,11 +1,14 @@
 package main
 
 import (
+	"context"
 	"net/http"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"recetario/internal/plataforma/db/testdb"
 )
@@ -121,5 +124,107 @@ func TestConcurrencia_DosBorradosConCopiasCruzadas(t *testing.T) {
 		if apuntan != 0 {
 			t.Errorf("quedaron %d recetas basadas en las cuentas borradas", apuntan)
 		}
+	}
+}
+
+// esperarBloqueados espera hasta que n backends estén esperando un bloqueo que tiene
+// alguno de bloqueadores (pg_blocking_pids) y devuelve sus pids.
+func esperarBloqueados(t *testing.T, pool *pgxpool.Pool, bloqueadores []int32, n int) []int32 {
+	t.Helper()
+	limite := time.Now().Add(5 * time.Second)
+	for {
+		var pids []int32
+		if err := pool.QueryRow(t.Context(),
+			`SELECT coalesce(array_agg(pid), '{}') FROM pg_stat_activity WHERE pg_blocking_pids(pid) && $1::int[]`,
+			bloqueadores).Scan(&pids); err != nil {
+			t.Fatal(err)
+		}
+		if len(pids) >= n {
+			return pids
+		}
+		if time.Now().After(limite) {
+			t.Fatalf("esperaba %d bloqueados por %v, hay %v", n, bloqueadores, pids)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// Un guardado (o un borrado) que leyó la receta antes del borrado de cuenta y escribe
+// después de que el borrado la pasó a @anonimo ("Sí", R15) no la toca: ya no es de esa
+// cuenta (R12, ARQUITECTURA §9). El orden se fuerza con un bloqueo de prueba sobre la
+// receta: el borrado espera primero, el guardado después, y se sueltan en ese orden.
+func TestConcurrencia_EscrituraDespuesDeAnonimizarNoLaToca(t *testing.T) {
+	escrituras := map[string]func(p *pila, token string, rec recetaResp) resp{
+		"edición": func(p *pila, token string, rec recetaResp) resp {
+			cuerpo := recetaBusqueda("Editada tarde", nil, nil)
+			cuerpo["version"] = rec.Version
+			return p.json(http.MethodPut, "/recetas/"+rec.ID, cuerpo, token)
+		},
+		"borrado": func(p *pila, token string, rec recetaResp) resp {
+			return p.hacer(http.MethodDelete, "/recetas/"+rec.ID+"?confirmar=true", "", nil, token)
+		},
+	}
+	for nombre, escribir := range escrituras {
+		t.Run(nombre, func(t *testing.T) {
+			p := nuevaPila(t)
+			pool := testdb.Pool(t)
+			ana := p.registrarCuenta()
+			rec := p.crearConCuerpo(ana.token, recetaBusqueda("Pública de Ana", nil, nil))
+			p.publicar(ana.token, rec.ID)
+			var antes struct {
+				version int
+				act     time.Time
+			}
+			if err := pool.QueryRow(t.Context(), `SELECT version, actualizada_en FROM recetas WHERE id = $1`, rec.ID).
+				Scan(&antes.version, &antes.act); err != nil {
+				t.Fatal(err)
+			}
+			rec.Version = antes.version
+
+			// Bloqueo de prueba sobre la receta.
+			tx, err := pool.Begin(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = tx.Rollback(context.Background()) }()
+			var pidPrueba int32
+			if err := tx.QueryRow(t.Context(), `SELECT pg_backend_pid() FROM recetas WHERE id = $1 FOR UPDATE`, rec.ID).Scan(&pidPrueba); err != nil {
+				t.Fatal(err)
+			}
+
+			var borrado, escritura resp
+			var wg sync.WaitGroup
+			wg.Go(func() { borrado = p.eliminarCuenta(ana.token, contrasenaTest, true) })
+			pidBorrado := esperarBloqueados(t, pool, []int32{pidPrueba}, 1)
+			wg.Go(func() { escritura = escribir(p, ana.token, rec) })
+			esperarBloqueados(t, pool, append([]int32{pidPrueba}, pidBorrado...), 2)
+			if err := tx.Commit(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			wg.Wait()
+
+			if borrado.status != http.StatusNoContent {
+				t.Fatalf("borrado de cuenta: %d %s", borrado.status, borrado.cuerpo)
+			}
+			if escritura.status < 400 {
+				t.Errorf("la %s después de anonimizar respondió %d: %s", nombre, escritura.status, escritura.cuerpo)
+			}
+			var (
+				usuario   uuid.UUID
+				nombreRec string
+				version   int
+				act       time.Time
+				borrada   bool
+			)
+			if err := pool.QueryRow(t.Context(),
+				`SELECT usuario_id, nombre, version, actualizada_en, eliminado_en IS NOT NULL FROM recetas WHERE id = $1`, rec.ID).
+				Scan(&usuario, &nombreRec, &version, &act, &borrada); err != nil {
+				t.Fatal(err)
+			}
+			if usuario != idAnonimo || nombreRec != "Pública de Ana" || version != antes.version || !act.Equal(antes.act) || borrada {
+				t.Errorf("la anonimizada cambió: usuario %s, nombre %q, version %d→%d, actualizada %v→%v, borrada %v",
+					usuario, nombreRec, antes.version, version, antes.act, act, borrada)
+			}
+		})
 	}
 }

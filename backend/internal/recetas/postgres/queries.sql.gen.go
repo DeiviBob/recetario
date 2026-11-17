@@ -26,7 +26,7 @@ UPDATE recetas SET
   ingredientes_busqueda = normalizar($8::text),
   actualizada_en = $9,
   version = version + 1
-WHERE id = $10 AND version = $11 AND eliminado_en IS NULL
+WHERE id = $10 AND usuario_id = $11 AND version = $12 AND eliminado_en IS NULL
 RETURNING version
 `
 
@@ -41,10 +41,12 @@ type ActualizarRecetaParams struct {
 	IngredientesBusqueda string
 	ActualizadaEn        time.Time
 	ID                   uuid.UUID
+	UsuarioID            uuid.UUID
 	Version              int32
 }
 
-// R13: solo actualiza si la versión coincide. 0 filas → conflicto (o ya no existe).
+// R13: solo actualiza si la versión coincide. 0 filas → conflicto (o ya no existe, o ya no
+// es del usuario: el borrado de cuenta la pasó a anonimo sin subir version, R12/§9).
 func (q *Queries) ActualizarReceta(ctx context.Context, arg ActualizarRecetaParams) (int32, error) {
 	row := q.db.QueryRow(ctx, actualizarReceta,
 		arg.Nombre,
@@ -57,6 +59,7 @@ func (q *Queries) ActualizarReceta(ctx context.Context, arg ActualizarRecetaPara
 		arg.IngredientesBusqueda,
 		arg.ActualizadaEn,
 		arg.ID,
+		arg.UsuarioID,
 		arg.Version,
 	)
 	var version int32
@@ -127,7 +130,7 @@ UPDATE recetas SET
   visibilidad = $1,
   actualizada_en = $2,
   version = version + 1
-WHERE id = $3 AND version = $4 AND eliminado_en IS NULL
+WHERE id = $3 AND usuario_id = $4 AND version = $5 AND eliminado_en IS NULL
 RETURNING version
 `
 
@@ -135,6 +138,7 @@ type CambiarVisibilidadParams struct {
 	Visibilidad   string
 	ActualizadaEn time.Time
 	ID            uuid.UUID
+	UsuarioID     uuid.UUID
 	Version       int32
 }
 
@@ -143,6 +147,7 @@ func (q *Queries) CambiarVisibilidad(ctx context.Context, arg CambiarVisibilidad
 		arg.Visibilidad,
 		arg.ActualizadaEn,
 		arg.ID,
+		arg.UsuarioID,
 		arg.Version,
 	)
 	var version int32
@@ -310,16 +315,18 @@ func (q *Queries) CrearReceta(ctx context.Context, arg CrearRecetaParams) error 
 
 const eliminarReceta = `-- name: EliminarReceta :execrows
 UPDATE recetas SET eliminado_en = $1::timestamptz
-WHERE id = $2 AND eliminado_en IS NULL
+WHERE id = $2 AND usuario_id = $3 AND eliminado_en IS NULL
 `
 
 type EliminarRecetaParams struct {
 	EliminadoEn time.Time
 	ID          uuid.UUID
+	UsuarioID   uuid.UUID
 }
 
+// Con usuario_id: si el borrado de cuenta la anonimizó mientras tanto, no se toca (R12).
 func (q *Queries) EliminarReceta(ctx context.Context, arg EliminarRecetaParams) (int64, error) {
-	result, err := q.db.Exec(ctx, eliminarReceta, arg.EliminadoEn, arg.ID)
+	result, err := q.db.Exec(ctx, eliminarReceta, arg.EliminadoEn, arg.ID, arg.UsuarioID)
 	if err != nil {
 		return 0, err
 	}
