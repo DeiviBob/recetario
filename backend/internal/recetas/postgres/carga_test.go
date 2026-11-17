@@ -1,14 +1,13 @@
 package postgres
 
 import (
-	"os"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"recetario/internal/plataforma/db/explicar"
+	"recetario/internal/plataforma/db/testdb"
 )
 
 // TestPlanes_Carga mide sobre la base de carga (make carga) lo de recetas que la
@@ -17,16 +16,8 @@ import (
 //
 //	CARGA_DATABASE_URL=postgres://…/recetario_carga go test ./internal/recetas/postgres -run Planes_Carga -v
 func TestPlanes_Carga(t *testing.T) {
-	url := os.Getenv("CARGA_DATABASE_URL")
-	if url == "" {
-		t.Skip("sin CARGA_DATABASE_URL (make carga)")
-	}
+	pool := testdb.PoolDeCarga(t) // saltea si no hay base de carga
 	ctx := t.Context()
-	pool, err := pgxpool.New(ctx, url)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pool.Close()
 
 	var base, dueno, grande uuid.UUID
 	if err := pool.QueryRow(ctx, `SELECT rr.referenciada_id, r.usuario_id FROM receta_referencias rr JOIN recetas r ON r.id = rr.referenciada_id

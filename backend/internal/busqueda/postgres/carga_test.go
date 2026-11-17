@@ -3,18 +3,17 @@ package postgres
 import (
 	"context"
 	"fmt"
-	"os"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"recetario/internal/busqueda"
 	"recetario/internal/plataforma/db"
 	"recetario/internal/plataforma/db/explicar"
+	"recetario/internal/plataforma/db/testdb"
 	"recetario/internal/plataforma/limite"
 )
 
@@ -38,16 +37,8 @@ func (autoresCarga) NicksDe(_ context.Context, ids []uuid.UUID) (map[uuid.UUID]s
 // Cada búsqueda corre dos veces y se informa la segunda (caché caliente): la suma
 // de los Execution Time de todas sus consultas.
 func TestPlanes_Carga(t *testing.T) {
-	url := os.Getenv("CARGA_DATABASE_URL")
-	if url == "" {
-		t.Skip("sin CARGA_DATABASE_URL (make carga)")
-	}
+	pool := testdb.PoolDeCarga(t) // saltea si no hay base de carga
 	ctx := t.Context()
-	pool, err := pgxpool.New(ctx, url)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pool.Close()
 	var grande uuid.UUID
 	if err := pool.QueryRow(ctx, `SELECT usuario_id FROM recetas GROUP BY usuario_id ORDER BY count(*) DESC LIMIT 1`).Scan(&grande); err != nil {
 		t.Fatal(err)

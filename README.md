@@ -88,6 +88,9 @@ make test-e2e     # Playwright contra la API real
 ```
 
 - Los tests de Go usan **Postgres real** (testcontainers), nunca mocks de la base.
+- Los tests de carga se saltean si no corriste `make carga`. Para correrlos:
+  `CARGA_DATABASE_URL=postgres://recetario:recetario@localhost:5432/recetario_carga?sslmode=disable go test ./internal/... -run Planes_Carga -v`
+  (desde `backend/`; `make test` no les pasa la variable).
 - `make test-e2e` borra y recrea la base `recetario_e2e` (la de desarrollo no se toca), levanta
   una API en :8081 y el **build de producción** del front con `vite preview` en :5174, con los
   mismos headers de seguridad que en producción. Corre en escritorio y a 375 px (proyecto

@@ -14,6 +14,10 @@ E2E_DATABASE_URL ?= postgres://recetario:recetario@localhost:5432/$(E2E_DB)?sslm
 # Base de la prueba de carga (Fase 5): ~2M de recetas, varios GB. `make carga` la recrea.
 CARGA_DB           ?= recetario_carga
 CARGA_DATABASE_URL ?= postgres://recetario:recetario@localhost:5432/$(CARGA_DB)?sslmode=disable
+# No se exporta (el `export` de arriba exporta todo): solo la reciben los targets de carga,
+# que la pasan a mano. Así `make test` no apunta los TestPlanes_Carga a una base que en un
+# clon nuevo no existe (igual se saltean si falta o no responde, testdb.PoolDeCarga).
+unexport CARGA_DATABASE_URL
 CARGA_USUARIOS     ?= 100000
 SEED_USUARIOS      ?= 500
 
