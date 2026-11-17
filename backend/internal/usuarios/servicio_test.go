@@ -576,3 +576,69 @@ func TestNickDe(t *testing.T) {
 		t.Fatalf("inexistente: %v", err)
 	}
 }
+
+// insertarSesiones crea n sesiones del usuario con creada_en y expira_en dados (SQL
+// directo: el servicio no deja crear sesiones en el pasado).
+func insertarSesiones(t *testing.T, pool *pgxpool.Pool, usuario uuid.UUID, n int, creada, expira time.Time) {
+	t.Helper()
+	if _, err := pool.Exec(t.Context(), `
+		INSERT INTO sesiones (token_hash, usuario_id, creada_en, expira_en, ultimo_uso_en)
+		SELECT sha256(gen_random_uuid()::text::bytea), $1, $2, $3, $2 FROM generate_series(1, $4)`,
+		usuario, creada, expira, n); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func contarSesiones(t *testing.T, pool *pgxpool.Pool, usuario uuid.UUID, vigentes bool, ahora time.Time) int {
+	t.Helper()
+	var n int
+	q := `SELECT count(*) FROM sesiones WHERE usuario_id = $1 AND (expira_en > $2) = $3`
+	if err := pool.QueryRow(t.Context(), q, usuario, ahora, vigentes).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func TestBarrerSesionesVencidas(t *testing.T) {
+	e := nuevoEntorno(t)
+	ahora := e.reloj.ahora()
+	ana := e.registrar(t, nickUnico(t, "barre"))
+	beto := e.registrar(t, nickUnico(t, "barre"))
+	// Más de dos lotes vencidas por inactividad, repartidas entre dos usuarios.
+	insertarSesiones(t, e.pool, ana.Usuario.ID, 1500, ahora.Add(-40*24*time.Hour), ahora.Add(-10*24*time.Hour))
+	insertarSesiones(t, e.pool, beto.Usuario.ID, 1200, ahora.Add(-31*24*time.Hour), ahora.Add(-time.Second))
+	// Vence justo ahora (expira_en = ahora): vencida, como en SesionVigente.
+	insertarSesiones(t, e.pool, beto.Usuario.ID, 1, ahora.Add(-30*24*time.Hour), ahora)
+	// Llegó al tope de 365 días aunque se usó: expira_en = creada_en + 365 días, ya pasado.
+	creadaTope := ahora.Add(-usuarios.TopeSesion - time.Hour)
+	insertarSesiones(t, e.pool, ana.Usuario.ID, 1, creadaTope, creadaTope.Add(usuarios.TopeSesion))
+	// Vigentes: la del registro de cada uno y una cerca del tope que todavía no llegó.
+	insertarSesiones(t, e.pool, ana.Usuario.ID, 3, ahora.Add(-364*24*time.Hour), ahora.Add(24*time.Hour))
+
+	n, err := e.svc.BarrerSesionesVencidas(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Otros tests de este paquete pueden dejar vencidas: al menos las nuestras.
+	if n < 1500+1200+1+1 {
+		t.Errorf("borró %d, se esperaban al menos %d", n, 1500+1200+1+1)
+	}
+	for _, u := range []usuarios.Ingreso{ana, beto} {
+		if v := contarSesiones(t, e.pool, u.Usuario.ID, false, ahora); v != 0 {
+			t.Errorf("%s: quedaron %d vencidas", u.Usuario.Nick, v)
+		}
+	}
+	if v := contarSesiones(t, e.pool, ana.Usuario.ID, true, ahora); v != 4 {
+		t.Errorf("ana: %d vigentes, se esperaban 4", v)
+	}
+	if v := contarSesiones(t, e.pool, beto.Usuario.ID, true, ahora); v != 1 {
+		t.Errorf("beto: %d vigentes, se esperaba 1", v)
+	}
+	if _, err := e.svc.ValidarSesion(t.Context(), sesion.Hash(ana.Token)); err != nil {
+		t.Errorf("la sesión vigente de ana dejó de valer: %v", err)
+	}
+	// Sin nada para borrar, 0 y sin error.
+	if n, err := e.svc.BarrerSesionesVencidas(t.Context()); err != nil || n != 0 {
+		t.Errorf("segunda pasada: %d, %v", n, err)
+	}
+}

@@ -122,8 +122,10 @@ func NormalizarContrasena(entrada string) (string, error) {
 // tope absoluto de 365 días desde que se creó. Es un número fijo de días (no
 // "un año" de calendario) para que Go y el CHECK de Postgres coincidan siempre.
 const (
-	DuracionSesion         = 30 * 24 * time.Hour
-	TopeSesion             = 365 * 24 * time.Hour
+	DuracionSesion = 30 * 24 * time.Hour
+	TopeSesion     = 365 * 24 * time.Hour
+	// SesionesPorLote es cuántas sesiones vencidas borra cada DELETE del barrido.
+	SesionesPorLote        = 1000
 	IntervaloRenovarSesion = 10 * time.Minute
 )
 

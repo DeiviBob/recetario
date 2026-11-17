@@ -12,13 +12,13 @@ export function BasadaEn({ receta }: { receta: Receta }) {
   if (!resuelta) return null;
   if (!resuelta.disponible || !receta.basadaEn) {
     return (
-      <p className="text-sm text-stone-500" data-testid="basada-en">
+      <p className="text-sm text-stone-600" data-testid="basada-en">
         Basada en una receta no disponible
       </p>
     );
   }
   return (
-    <p className="text-sm text-stone-500" data-testid="basada-en">
+    <p className="text-sm text-stone-600" data-testid="basada-en">
       Basada en{" "}
       <Link to={`/recetas/${receta.basadaEn.recetaId}`} className="text-orange-700 underline">
         {resuelta.nombre}

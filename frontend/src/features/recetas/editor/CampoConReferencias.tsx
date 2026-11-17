@@ -129,7 +129,7 @@ export function CampoConReferencias(props: Props) {
         {consulta && (
           <div ref={listaRef} data-testid="lista-referencias" data-lado={lado}
             className={claseLista} style={estiloLista}>
-            <p aria-live="polite" className="px-3 py-2 text-xs text-stone-500">
+            <p aria-live="polite" className="px-3 py-2 text-xs text-stone-600">
               {estado}
               {!sugeridas.isError && (consulta.q.trim().length < CON_PUBLICAS) && " Escribí 3 letras o más para buscar también en recetas públicas."}
             </p>
@@ -145,7 +145,7 @@ export function CampoConReferencias(props: Props) {
                     }}
                     onMouseEnter={() => { setActiva(i); }}>
                     <span className="font-medium">{op.nombre}</span>{" "}
-                    <span className="text-stone-500">{op.esMia ? "· mía" : `· ${mostrarNick(op.autor.nick)}`}</span>
+                    <span className="text-stone-600">{op.esMia ? "· mía" : `· ${mostrarNick(op.autor.nick)}`}</span>
                   </li>
                 ))}
               </ul>
@@ -157,7 +157,7 @@ export function CampoConReferencias(props: Props) {
         Para usar otra receta escribí dos corchetes, [[, y elegila de la lista.
       </p>
       {usadas.length > 0 && (
-        <p className="mt-1 text-xs text-stone-500">Usa: {usadas.join(", ")}</p>
+        <p className="mt-1 text-xs text-stone-600">Usa: {usadas.join(", ")}</p>
       )}
     </div>
   );

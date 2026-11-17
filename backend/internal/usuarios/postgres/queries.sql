@@ -55,6 +55,19 @@ WHERE usuario_id = sqlc.arg(usuario_id)
   AND (expira_en <= sqlc.arg(ahora)
        OR creada_en <= sqlc.arg(ahora)::timestamptz - interval '365 days');
 
+-- Barrido global (tarea de fondo, cada hora): un lote por llamada, por el índice
+-- sesiones_expira_en. Solo expira_en: el CHECK de la tabla ya cubre el tope de 365 días
+-- (expira_en <= creada_en + 365 días), y un OR con creada_en no usaría el índice.
+-- = ANY(ARRAY(…)) y no IN (…): con IN el planner hacía un semi join por hash con Seq Scan
+-- de toda la tabla; así el lote se borra por la PK.
+-- name: BarrerSesionesVencidas :execrows
+DELETE FROM sesiones
+WHERE token_hash = ANY (ARRAY(
+  SELECT v.token_hash FROM sesiones v
+  WHERE v.expira_en <= sqlc.arg(ahora)
+  LIMIT sqlc.arg(lote)
+));
+
 -- Borrado de cuenta (ARQUITECTURA §9): el hash para verificar la contraseña antes de
 -- abrir la transacción (argon2 no corre con bloqueos tomados).
 -- name: HashPorID :one

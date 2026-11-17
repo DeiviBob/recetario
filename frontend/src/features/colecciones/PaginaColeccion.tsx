@@ -185,7 +185,7 @@ function Items({ coleccion: c, esMia }: { coleccion: Coleccion; esMia: boolean }
       <div className="rounded-md border border-dashed border-stone-300 p-6 text-center">
         <p className="text-stone-700">Todavía no hay recetas en esta colección.</p>
         {esMia && (
-          <p className="text-sm text-stone-500">
+          <p className="text-sm text-stone-600">
             Agregalas desde cada receta con «Agregar a colección». <Link to="/explorar" className="text-orange-700 underline">Explorar recetas</Link>
           </p>
         )}
@@ -220,13 +220,13 @@ function Detalle({ coleccion: c, esMia }: { coleccion: Coleccion; esMia: boolean
           <h1 className="text-3xl font-semibold">{c.nombre}</h1>
           <EtiquetaVisibilidad visibilidad={c.visibilidad} />
         </div>
-        <p className="text-sm text-stone-500">
+        <p className="text-sm text-stone-600">
           de <EnlaceAutor nick={c.autor.nick} />
           {" · "}{cantidadDeRecetas(c.cantidadRecetas)}
         </p>
         {c.descripcion && <p className="whitespace-pre-line text-stone-700">{c.descripcion}</p>}
         {esMia && c.visibilidad === "publica" && (
-          <p className="text-sm text-stone-500">
+          <p className="text-sm text-stone-600">
             Otras personas ven esta colección. Las recetas privadas que agregues solo las ves vos; para el resto aparecen como «Receta no disponible».
           </p>
         )}

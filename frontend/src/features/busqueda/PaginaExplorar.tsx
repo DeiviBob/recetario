@@ -87,7 +87,7 @@ export function PaginaExplorar() {
 }
 
 function Estado({ children, alerta = false }: { children: ReactNode; alerta?: boolean }) {
-  return <p role={alerta ? "alert" : "status"} className={alerta ? "text-red-700" : "text-stone-500"}>{children}</p>;
+  return <p role={alerta ? "alert" : "status"} className={alerta ? "text-red-700" : "text-stone-600"}>{children}</p>;
 }
 
 function ResultadosRecetas({ q, pagina, onPagina }: { q: string; pagina: number; onPagina: (p: number) => void }) {

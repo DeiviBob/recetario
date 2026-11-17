@@ -24,7 +24,7 @@ export function EstaRecetaUsa({ receta }: { receta: Receta }) {
                   {r.nombre}
                 </Link>
               ) : (
-                <span className="text-stone-500 italic">Receta no disponible</span>
+                <span className="text-stone-600 italic">Receta no disponible</span>
               )}
             </li>
           );
@@ -70,7 +70,7 @@ export function UsadaEn({ id }: { id: string }) {
             <Link to={`/recetas/${r.id}`} className="underline hover:text-orange-700">
               {r.nombre}
             </Link>{" "}
-            <span className="text-sm text-stone-500">de {mostrarNick(r.autor.nick)}</span>
+            <span className="text-sm text-stone-600">de {mostrarNick(r.autor.nick)}</span>
           </li>
         ))}
       </ul>

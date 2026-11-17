@@ -55,10 +55,10 @@ export function DialogoEnUso({ accion, nombre, detalle, ocupado, onConfirmar, on
           </ul>
         )}
         {sinListar > 0 && (
-          <p className="text-sm text-stone-500">{visiblesMasDe ? `Y más de ${String(sinListar)} más.` : `Y ${String(sinListar)} más.`}</p>
+          <p className="text-sm text-stone-600">{visiblesMasDe ? `Y más de ${String(sinListar)} más.` : `Y ${String(sinListar)} más.`}</p>
         )}
         {detalle.ocultas > 0 && (
-          <p className="text-sm text-stone-500">
+          <p className="text-sm text-stone-600">
             {detalle.ocultas === 1
               ? "También la usa 1 receta que no podés ver."
               : `También la usan ${ocultasMasDe ? "más de " : ""}${String(detalle.ocultas)} recetas que no podés ver.`}

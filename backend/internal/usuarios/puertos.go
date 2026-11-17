@@ -55,6 +55,9 @@ type Repositorio interface {
 	TocarSesion(ctx context.Context, tokenHash []byte, ahora, expira time.Time) error
 	BorrarSesion(ctx context.Context, tokenHash []byte) error
 	BorrarSesionesVencidas(ctx context.Context, usuarioID uuid.UUID, ahora time.Time) error
+	// BarrerSesionesVencidas borra hasta lote sesiones de cualquier usuario con
+	// expira_en <= ahora y devuelve cuántas borró.
+	BarrerSesionesVencidas(ctx context.Context, ahora time.Time, lote int) (int, error)
 
 	// Borrado de cuenta (ARQUITECTURA §9).
 

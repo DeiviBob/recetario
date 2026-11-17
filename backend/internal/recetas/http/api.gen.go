@@ -271,7 +271,11 @@ type Receta struct {
 	PorcionesElegidas int `json:"porcionesElegidas"`
 
 	// Referencias Derivado: ids de las recetas que usa (`[[id|texto]]` en notas, pasos y
-	// observaciones), sin repetir, en orden de aparición.
+	// observaciones), sin repetir, en orden de aparición. Para quien no es el
+	// autor, cada receta que no puede ver (privada ajena o borrada) llega con un id
+	// de reemplazo `00000000-0000-0000-0000-00000000000n` (n = 1, 2… en orden de
+	// aparición), el mismo en el texto `[[id|texto]]`: la respuesta no lleva el id
+	// real (R8, ARQUITECTURA §13.37). El autor recibe siempre los ids reales.
 	Referencias []openapi_types.UUID `json:"referencias"`
 
 	// ReferenciasResueltas Una entrada por cada id de `referencias`, según quien mira. Si no la puede ver

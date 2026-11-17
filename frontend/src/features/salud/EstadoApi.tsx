@@ -4,7 +4,7 @@ import { useSalud } from "./useSalud";
 export function EstadoApi() {
   const salud = useSalud();
   return (
-    <p className="text-xs text-stone-500">
+    <p className="text-xs text-stone-600">
       Servidor:{" "}
       {salud.isPending && <span>consultando…</span>}
       {salud.isError && (

@@ -36,6 +36,21 @@ func RequestID(next http.Handler) http.Handler {
 	})
 }
 
+// EncabezadosSeguridad pone en todas las respuestas de la API los headers que
+// impiden usarla como documento: nada se carga ni se ejecuta (CSP), no se puede
+// meter en un frame, no se manda el Referer y el navegador no adivina el tipo.
+// El SPA tiene los suyos (frontend/seguridad.ts). Ver ARQUITECTURA §15.
+func EncabezadosSeguridad(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("X-Content-Type-Options", "nosniff")
+		next.ServeHTTP(w, r)
+	})
+}
+
 func imprimible(s string) bool {
 	for _, c := range s {
 		if c < 0x21 || c > 0x7e {

@@ -95,7 +95,7 @@ export function CampoTags({ tags, pendiente, error, dispatch }: Props) {
       {conSugerencias && (
         <div ref={listaRef} data-testid="lista-tags" data-lado={lado}
           className={`${claseLista} space-y-1 p-2`} style={estiloLista}>
-          <p className="text-sm text-stone-500">Ya usaste:</p>
+          <p className="text-sm text-stone-600">Ya usaste:</p>
           <ul aria-label="Tags sugeridos" className="flex flex-wrap gap-2">
             {sugerencias.map((t) => (
               <li key={t}>
@@ -111,7 +111,7 @@ export function CampoTags({ tags, pendiente, error, dispatch }: Props) {
         </div>
       )}
       </div>
-      <p id={`${id}-ayuda`} className="text-sm text-stone-500">
+      <p id={`${id}-ayuda`} className="text-sm text-stone-600">
         Con o sin #. Enter o coma para agregar. Hasta 20.
       </p>
       <ErrorCampo id={`${id}-error`} codigo={error} />

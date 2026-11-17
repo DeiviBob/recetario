@@ -103,7 +103,8 @@ func armar(cfg config.Config, pool *pgxpool.Pool, logger *slog.Logger, argon usu
 const PlazoBusqueda = 2 * time.Second
 
 // IntervaloTareas es cada cuánto corren las tareas de fondo: la limpieza de fotos
-// huérfanas (ARQUITECTURA §8) y el refresco del vocabulario del corrector (§6).
+// huérfanas (ARQUITECTURA §8), el barrido de sesiones vencidas (§4) y el refresco
+// del vocabulario del corrector (§6).
 const IntervaloTareas = time.Hour
 
 // tareasDeFondo corre las tareas al arrancar y después cada IntervaloTareas, hasta
@@ -116,6 +117,13 @@ func tareasDeFondo(ctx context.Context, a app, logger *slog.Logger) {
 			logger.ErrorContext(ctx, "limpieza de media huérfana", "err", err, "borradas", n)
 		case n > 0:
 			logger.InfoContext(ctx, "media huérfana borrada", "cantidad", n)
+		}
+		n, err = a.usuarios.BarrerSesionesVencidas(ctx)
+		switch {
+		case err != nil && ctx.Err() == nil:
+			logger.ErrorContext(ctx, "barrido de sesiones vencidas", "err", err, "borradas", n)
+		case n > 0:
+			logger.InfoContext(ctx, "sesiones vencidas borradas", "cantidad", n)
 		}
 		if err := a.busqueda.RefrescarVocabulario(ctx); err != nil && ctx.Err() == nil {
 			logger.ErrorContext(ctx, "refresco del vocabulario de búsqueda", "err", err)

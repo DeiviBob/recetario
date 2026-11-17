@@ -22,7 +22,7 @@ export function TarjetaReceta({ receta: r, conVisibilidad = true }: { receta: Re
           <h2 className="font-semibold">{r.nombre}</h2>
           {conVisibilidad && <EtiquetaVisibilidad visibilidad={r.visibilidad} />}
         </div>
-        <p className="px-4 text-sm text-stone-500">{r.porcionesBase} porciones</p>
+        <p className="px-4 text-sm text-stone-600">{r.porcionesBase} porciones</p>
       </Link>
       <div className="px-4 pb-3 pt-2">
         <ListaTags tags={r.tags} />

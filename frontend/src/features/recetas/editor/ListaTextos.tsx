@@ -26,7 +26,7 @@ export function ListaTextos({ lista, titulo, singular, textoAgregar, filas, erro
   return (
     <fieldset className="space-y-3">
       <legend className="text-lg font-semibold">{titulo}</legend>
-      <p className="text-sm text-stone-500">Para usar otra receta, escribí [[ y elegila de la lista.</p>
+      <p className="text-sm text-stone-600">Para usar otra receta, escribí [[ y elegila de la lista.</p>
       <Lista className="space-y-3">
         {filas.map((f, i) => {
           const nombre = `${singular} ${String(i + 1)}`;
@@ -34,7 +34,7 @@ export function ListaTextos({ lista, titulo, singular, textoAgregar, filas, erro
           return (
             <li key={f.clave} className="space-y-1">
               <div className="flex items-start gap-2">
-                {lista === "pasos" && <span className="mt-2 w-6 shrink-0 text-right font-semibold text-stone-500">{i + 1}.</span>}
+                {lista === "pasos" && <span className="mt-2 w-6 shrink-0 text-right font-semibold text-stone-600">{i + 1}.</span>}
                 <CampoConReferencias multilinea etiqueta={nombre.charAt(0).toUpperCase() + nombre.slice(1)}
                   valor={f.texto} className={claseCampo} invalido={Boolean(codigo)} excluir={recetaId}
                   describedBy={codigo ? `${id}-${f.clave}` : undefined}

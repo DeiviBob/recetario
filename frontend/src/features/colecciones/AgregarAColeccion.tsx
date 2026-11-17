@@ -71,7 +71,7 @@ function Dialogo({ recetaId, nombre, onCerrar }: Props & { onCerrar: () => void 
           <button type="button" className={claseBotonSecundario} onClick={cerrar}>Cerrar</button>
         </div>
         <div className="min-h-0 overflow-y-auto">
-          {colecciones.isPending && <p className="text-stone-500">Cargando…</p>}
+          {colecciones.isPending && <p className="text-stone-600">Cargando…</p>}
           {colecciones.isError && (
             <div role="alert" className="space-y-2">
               <p className="text-red-700">{mensajeDeColeccion(colecciones.error)}</p>

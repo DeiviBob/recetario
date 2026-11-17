@@ -1,4 +1,5 @@
-import { Link, NavLink, Outlet, useNavigate } from "react-router";
+import { useEffect, useRef } from "react";
+import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router";
 
 import { useSalir } from "../features/auth/useAuth";
 import { EstadoApi } from "../features/salud/EstadoApi";
@@ -13,7 +14,7 @@ function MenuUsuario() {
   if (yo.isPending || yo.isError) return null;
   if (!yo.data) {
     return (
-      <div className="ml-auto flex items-center gap-4 text-sm">
+      <div className="ml-auto flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
         <Link to="/ingresar" className="text-stone-700 hover:text-orange-700">
           Ingresar
         </Link>
@@ -24,7 +25,7 @@ function MenuUsuario() {
     );
   }
   return (
-    <div className="ml-auto flex items-center gap-4 text-sm">
+    <div className="ml-auto flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
       <Link to={`/@${yo.data.nick}`} className="font-medium hover:text-orange-700" data-testid="nick-actual">
         {mostrarNick(yo.data.nick)}
       </Link>
@@ -66,11 +67,36 @@ function EnlaceColecciones() {
   );
 }
 
+/**
+ * Al cambiar de pantalla, el foco va al contenido (lo anuncia el lector de pantalla y el
+ * próximo Tab sigue desde ahí), salvo que la pantalla nueva ya haya puesto el foco en
+ * algo suyo (un campo con autofoco). No corre en la primera carga.
+ */
+function useFocoAlNavegar() {
+  const { pathname } = useLocation();
+  const main = useRef<HTMLElement>(null);
+  const anterior = useRef(pathname);
+  useEffect(() => {
+    if (anterior.current === pathname) return;
+    anterior.current = pathname;
+    const activo = document.activeElement;
+    if (main.current && (!activo || !main.current.contains(activo) || activo === main.current)) {
+      main.current.focus({ preventScroll: true });
+    }
+  }, [pathname]);
+  return main;
+}
+
 export function Layout() {
+  const main = useFocoAlNavegar();
   return (
     <div className="min-h-dvh bg-stone-50 text-stone-900">
+      <a href="#contenido"
+        className="sr-only rounded-md bg-white px-3 py-2 font-medium text-orange-800 shadow focus:not-sr-only focus:absolute focus:left-4 focus:top-2 focus:z-40">
+        Saltar al contenido
+      </a>
       <header className="border-b border-stone-200 bg-white">
-        <nav aria-label="Principal" className="mx-auto flex max-w-4xl items-center gap-6 px-4 py-3">
+        <nav aria-label="Principal" className="mx-auto flex max-w-4xl flex-wrap items-center gap-x-6 gap-y-2 px-4 py-3">
           <NavLink to="/" className="text-lg font-bold text-orange-700">
             Recetario
           </NavLink>
@@ -82,7 +108,7 @@ export function Layout() {
           <MenuUsuario />
         </nav>
       </header>
-      <main className="mx-auto max-w-4xl px-4 py-8">
+      <main id="contenido" ref={main} tabIndex={-1} className="mx-auto max-w-4xl px-4 py-8 focus:outline-none">
         <Outlet />
       </main>
       <footer className="mx-auto max-w-4xl px-4 pb-6">

@@ -240,27 +240,98 @@ func QuitarReferencias(c Contenido, quitar map[uuid.UUID]bool) Contenido {
 	return out
 }
 
-// quitarEnTexto aplica las mismas condiciones que ParsearReferencias: solo cambia
-// lo que el parser reconoce como referencia a un id de quitar.
+// quitarEnTexto cambia cada referencia a un id de quitar por su texto visible.
 func quitarEnTexto(texto string, quitar map[uuid.UUID]bool) string {
 	if len(quitar) == 0 {
 		return texto
 	}
+	return reemplazarRefs(texto, func(id uuid.UUID, visible, _ string) (string, bool) {
+		return visible, quitar[id]
+	})
+}
+
+// reemplazarRefs aplica las mismas condiciones que ParsearReferencias: solo cambia lo
+// que el parser reconoce como referencia. f recibe el id, el texto visible recortado y
+// el texto tal cual, y devuelve el reemplazo de toda la referencia (o false para dejarla).
+func reemplazarRefs(texto string, f func(id uuid.UUID, visible, crudo string) (string, bool)) string {
 	var b strings.Builder
 	desde := 0
 	for _, m := range patronRef.FindAllStringSubmatchIndex(texto, -1) {
-		visible := strings.TrimSpace(texto[m[4]:m[5]])
+		crudo := texto[m[4]:m[5]]
+		visible := strings.TrimSpace(crudo)
 		if visible == "" || utf8.RuneCountInString(visible) > RefTextoMax {
 			continue
 		}
 		id, err := uuid.Parse(texto[m[2]:m[3]])
-		if err != nil || !quitar[id] {
+		if err != nil || id == uuid.Nil {
+			continue
+		}
+		nuevo, ok := f(id, visible, crudo)
+		if !ok {
 			continue
 		}
 		b.WriteString(texto[desde:m[0]])
-		b.WriteString(visible)
+		b.WriteString(nuevo)
 		desde = m[1]
 	}
 	b.WriteString(texto[desde:])
 	return b.String()
+}
+
+// IDOculta es el id que reemplaza a la n-ésima (desde 1) referencia oculta en una
+// respuesta: 00000000-0000-0000-0000-00000000000n. No es un UUIDv7 (versión 0), nunca
+// es una receta y no dice nada de la oculta (§13.37).
+func IDOculta(n int) uuid.UUID {
+	var id uuid.UUID
+	for i := 15; i >= 10 && n > 0; i-- {
+		id[i] = byte(n)
+		n >>= 8
+	}
+	return id
+}
+
+// OcultarReferencias devuelve una copia de c en la que cada referencia a un id de
+// ocultas pasa a apuntar a IDOculta(n), numeradas en el orden de refs (que es el de
+// aparición), con el texto del autor intacto. Devuelve también refs con los mismos
+// reemplazos y el mapa id real → id oculto. Lo usa la lectura para quien no es el autor:
+// el front sigue mostrando "bechamel (receta no disponible)" y la respuesta no lleva el
+// id de una receta que quien mira no ve (R8, §13.37).
+func OcultarReferencias(c Contenido, refs []uuid.UUID, ocultas map[uuid.UUID]bool) (Contenido, []uuid.UUID, map[uuid.UUID]uuid.UUID) {
+	mapa := map[uuid.UUID]uuid.UUID{}
+	nuevas := make([]uuid.UUID, len(refs))
+	for i, id := range refs {
+		nuevas[i] = id
+		if ocultas[id] {
+			if _, ya := mapa[id]; !ya {
+				mapa[id] = IDOculta(len(mapa) + 1)
+			}
+			nuevas[i] = mapa[id]
+		}
+	}
+	if len(mapa) == 0 {
+		return c, nuevas, mapa
+	}
+	cambiar := func(texto string) string {
+		return reemplazarRefs(texto, func(id uuid.UUID, _, crudo string) (string, bool) {
+			o, ok := mapa[id]
+			return "[[" + o.String() + "|" + crudo + "]]", ok
+		})
+	}
+	out := c
+	out.Ingredientes = slices.Clone(c.Ingredientes)
+	for i, ing := range out.Ingredientes {
+		if ing.Nota != nil {
+			nota := cambiar(*ing.Nota)
+			out.Ingredientes[i].Nota = &nota
+		}
+	}
+	out.Pasos = slices.Clone(c.Pasos)
+	for i := range out.Pasos {
+		out.Pasos[i].Texto = cambiar(out.Pasos[i].Texto)
+	}
+	out.Observaciones = slices.Clone(c.Observaciones)
+	for i := range out.Observaciones {
+		out.Observaciones[i].Texto = cambiar(out.Observaciones[i].Texto)
+	}
+	return out, nuevas, mapa
 }

@@ -81,7 +81,7 @@ export function PaginaMisRecetas() {
         </div>
       )}
       {consulta.isSuccess && recetas.length === 0 && filtrando && (
-        <p role="status" className="text-stone-500">No hay recetas tuyas que coincidan.</p>
+        <p role="status" className="text-stone-600">No hay recetas tuyas que coincidan.</p>
       )}
       {recetas.length > 0 && (
         <ul className="grid gap-3 sm:grid-cols-2" aria-busy={consulta.isFetching}>

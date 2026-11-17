@@ -65,6 +65,33 @@ func (q *Queries) AutoresPorIDs(ctx context.Context, ids []uuid.UUID) ([]Autores
 	return items, nil
 }
 
+const barrerSesionesVencidas = `-- name: BarrerSesionesVencidas :execrows
+DELETE FROM sesiones
+WHERE token_hash = ANY (ARRAY(
+  SELECT v.token_hash FROM sesiones v
+  WHERE v.expira_en <= $1
+  LIMIT $2
+))
+`
+
+type BarrerSesionesVencidasParams struct {
+	Ahora time.Time
+	Lote  int32
+}
+
+// Barrido global (tarea de fondo, cada hora): un lote por llamada, por el índice
+// sesiones_expira_en. Solo expira_en: el CHECK de la tabla ya cubre el tope de 365 días
+// (expira_en <= creada_en + 365 días), y un OR con creada_en no usaría el índice.
+// = ANY(ARRAY(…)) y no IN (…): con IN el planner hacía un semi join por hash con Seq Scan
+// de toda la tabla; así el lote se borra por la PK.
+func (q *Queries) BarrerSesionesVencidas(ctx context.Context, arg BarrerSesionesVencidasParams) (int64, error) {
+	result, err := q.db.Exec(ctx, barrerSesionesVencidas, arg.Ahora, arg.Lote)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const bloquearParaEliminar = `-- name: BloquearParaEliminar :one
 SELECT password_hash
 FROM usuarios

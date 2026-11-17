@@ -214,3 +214,29 @@ func TestTimeout_SubidaDeMediaQuedaAfuera(t *testing.T) {
 		}
 	}
 }
+
+func TestEncabezadosSeguridad(t *testing.T) {
+	h := routerDePrueba(io.Discard)
+	casos := map[string]*http.Request{
+		"respuesta normal":  httptest.NewRequest(http.MethodGet, Prefijo+"/panico", nil),
+		"ruta inexistente":  httptest.NewRequest(http.MethodGet, Prefijo+"/no-existe", nil),
+		"fuera del prefijo": httptest.NewRequest(http.MethodGet, "/", nil),
+	}
+	esperados := map[string]string{
+		"Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",
+		"X-Frame-Options":         "DENY",
+		"Referrer-Policy":         "no-referrer",
+		"X-Content-Type-Options":  "nosniff",
+	}
+	for nombre, req := range casos {
+		t.Run(nombre, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			for k, v := range esperados {
+				if got := rec.Header().Get(k); got != v {
+					t.Errorf("%s = %q, se esperaba %q", k, got, v)
+				}
+			}
+		})
+	}
+}

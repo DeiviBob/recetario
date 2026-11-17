@@ -1,1 +1,10 @@
 @import "tailwindcss";
+
+/* Foco visible en todo lo que se enfoca con el teclado (WCAG 2.4.7). Los campos tienen
+   además su anillo propio (shared/ui/estilos.ts). */
+@layer base {
+  :focus-visible {
+    outline: 2px solid var(--color-orange-700);
+    outline-offset: 2px;
+  }
+}

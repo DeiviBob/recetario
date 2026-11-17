@@ -22,7 +22,7 @@ export function ListaIngredientes({ filas, errores, dispatch, recetaId }: Props)
   return (
     <fieldset className="space-y-3">
       <legend className="text-lg font-semibold">Ingredientes</legend>
-      <p className="text-sm text-stone-500">
+      <p className="text-sm text-stone-600">
         Cantidad: 2, 1,5, ½ o 1 1/2. Si es "a gusto", dejala vacía y escribilo en la nota. En la nota
         podés usar otra receta escribiendo [[.
       </p>

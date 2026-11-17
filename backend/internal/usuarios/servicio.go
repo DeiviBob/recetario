@@ -270,6 +270,21 @@ func (s *Servicio) crearSesion(ctx context.Context, u Usuario) (Ingreso, error) 
 	return Ingreso{Usuario: u, Token: token, ExpiraEn: expira}, nil
 }
 
+// BarrerSesionesVencidas borra las sesiones vencidas de todos los usuarios, en lotes
+// de SesionesPorLote hasta que un lote sale incompleto (tarea de fondo, cada hora;
+// ARQUITECTURA §4). Cada lote es su propia sentencia: no bloquea la tabla de una vez.
+// Devuelve cuántas borró, también si falla a mitad de camino.
+func (s *Servicio) BarrerSesionesVencidas(ctx context.Context) (int, error) {
+	total := 0
+	for {
+		n, err := s.repo.BarrerSesionesVencidas(ctx, s.ahora(), SesionesPorLote)
+		total += n
+		if err != nil || n < SesionesPorLote {
+			return total, err
+		}
+	}
+}
+
 // Salir cierra la sesión del token (si existe). Es idempotente.
 func (s *Servicio) Salir(ctx context.Context, tokenHash []byte) error {
 	if tokenHash == nil {

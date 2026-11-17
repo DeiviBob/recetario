@@ -29,7 +29,7 @@ export function TextoConReferencias({ texto, resueltas }: Props) {
         }
         return (
           <Fragment key={i}>
-            {s.texto} <span className="text-sm text-stone-500 italic">(receta no disponible)</span>
+            {s.texto} <span className="text-sm text-stone-600 italic">(receta no disponible)</span>
           </Fragment>
         );
       })}

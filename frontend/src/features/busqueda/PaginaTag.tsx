@@ -31,9 +31,9 @@ function Tuyas({ tag }: { tag: string }) {
   return (
     <section aria-labelledby="titulo-tuyas" className="space-y-3">
       <h2 id="titulo-tuyas" className="text-xl font-semibold">Tuyas</h2>
-      {q.isPending && <p role="status" className="text-stone-500">Cargando…</p>}
+      {q.isPending && <p role="status" className="text-stone-600">Cargando…</p>}
       {q.isError && <p role="alert" className="text-red-700">{mensajeDeError(q.error)}</p>}
-      {q.isSuccess && recetas.length === 0 && <p className="text-stone-500">No tenés recetas con este tag.</p>}
+      {q.isSuccess && recetas.length === 0 && <p className="text-stone-600">No tenés recetas con este tag.</p>}
       {recetas.length > 0 && (
         <ul className="space-y-1">
           {recetas.map((r) => (
@@ -61,9 +61,9 @@ function Publicas({ tag, excluirNick }: { tag: string; excluirNick: string | und
   return (
     <section aria-labelledby="titulo-publicas" className="space-y-3">
       <h2 id="titulo-publicas" className="text-xl font-semibold">Públicas</h2>
-      {r.isPending && <p role="status" className="text-stone-500">Buscando…</p>}
+      {r.isPending && <p role="status" className="text-stone-600">Buscando…</p>}
       {r.isError && <p role="alert" className="text-red-700">{mensajeDeBusqueda(r.error)}</p>}
-      {r.isSuccess && ajenas.length === 0 && <p className="text-stone-500">Todavía no hay recetas públicas con este tag.</p>}
+      {r.isSuccess && ajenas.length === 0 && <p className="text-stone-600">Todavía no hay recetas públicas con este tag.</p>}
       {ajenas.length > 0 && (
         <ul aria-label="Recetas públicas" className="space-y-3">
           {ajenas.map((x) => <li key={x.id}><TarjetaResultado receta={x} /></li>)}

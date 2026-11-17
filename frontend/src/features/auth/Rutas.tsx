@@ -3,7 +3,7 @@ import { Navigate, Outlet, useLocation } from "react-router";
 import { useYo } from "./useYo";
 
 function Cargando() {
-  return <p className="text-stone-500">Cargando…</p>;
+  return <p className="text-stone-600">Cargando…</p>;
 }
 
 function ErrorDeSesion({ reintentar }: { reintentar: () => void }) {

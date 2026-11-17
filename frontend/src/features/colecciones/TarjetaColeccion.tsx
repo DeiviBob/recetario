@@ -15,7 +15,7 @@ export function TarjetaColeccion({ coleccion: c, conVisibilidad = true }: { cole
         {conVisibilidad && <EtiquetaVisibilidad visibilidad={c.visibilidad} />}
       </div>
       {c.descripcion && <p className="line-clamp-2 text-sm text-stone-600">{c.descripcion}</p>}
-      <p className="text-sm text-stone-500">{cantidadDeRecetas(c.cantidadRecetas)}</p>
+      <p className="text-sm text-stone-600">{cantidadDeRecetas(c.cantidadRecetas)}</p>
     </article>
   );
 }

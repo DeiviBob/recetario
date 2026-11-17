@@ -176,3 +176,44 @@ func TestQuitarReferencias(t *testing.T) {
 		t.Errorf("sin ids cambió la nota: %q", *sin.Ingredientes[0].Nota)
 	}
 }
+
+func TestOcultarReferencias(t *testing.T) {
+	oculta := uuid.MustParse("0190a1b2-0000-7000-8000-000000000001")
+	otraOculta := uuid.MustParse("0190a1b2-0000-7000-8000-000000000003")
+	visible := uuid.MustParse("0190a1b2-0000-7000-8000-000000000002")
+	ref := func(id uuid.UUID, texto string) string { return "[[" + id.String() + "|" + texto + "]]" }
+	nota := "Ver " + ref(oculta, " bechamel ")
+	c := Contenido{
+		Ingredientes:  []Ingrediente{{Nombre: "Base", Nota: &nota}},
+		Pasos:         []Paso{{Texto: ref(visible, "caldo") + " y " + ref(otraOculta, "fondo") + " y " + ref(oculta, "otra vez")}},
+		Observaciones: []Observacion{{Texto: "[[" + strings.ToUpper(oculta.String()) + "|salsa]]"}},
+	}
+	got, refs, mapa := OcultarReferencias(c, []uuid.UUID{oculta, visible, otraOculta}, map[uuid.UUID]bool{oculta: true, otraOculta: true})
+
+	o1, o2 := IDOculta(1), IDOculta(2)
+	if mapa[oculta] != o1 || mapa[otraOculta] != o2 || len(mapa) != 2 {
+		t.Fatalf("mapa = %v", mapa)
+	}
+	// El texto del autor queda tal cual (con sus espacios): el front lo recorta como siempre.
+	if want := "Ver " + ref(o1, " bechamel "); *got.Ingredientes[0].Nota != want {
+		t.Errorf("nota = %q, want %q", *got.Ingredientes[0].Nota, want)
+	}
+	if want := ref(visible, "caldo") + " y " + ref(o2, "fondo") + " y " + ref(o1, "otra vez"); got.Pasos[0].Texto != want {
+		t.Errorf("paso = %q, want %q", got.Pasos[0].Texto, want)
+	}
+	if want := ref(o1, "salsa"); got.Observaciones[0].Texto != want {
+		t.Errorf("observación = %q, want %q", got.Observaciones[0].Texto, want)
+	}
+	if !slices.Equal(refs, []uuid.UUID{o1, visible, o2}) {
+		t.Errorf("referencias = %v", refs)
+	}
+	if want := IDsDe(ReferenciasDe(got)); !slices.Equal(want, refs) {
+		t.Errorf("el parser lee %v y la lista dice %v", want, refs)
+	}
+	if *c.Ingredientes[0].Nota != nota {
+		t.Errorf("modificó el contenido original")
+	}
+	if IDOculta(1) == uuid.Nil || IDOculta(1).Version() != 0 {
+		t.Errorf("IDOculta(1) = %v: tiene que ser un uuid no nulo y sin versión (no es un UUIDv7 real)", IDOculta(1))
+	}
+}

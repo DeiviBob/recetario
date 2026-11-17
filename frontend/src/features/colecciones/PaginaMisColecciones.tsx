@@ -28,7 +28,7 @@ function NuevaColeccion() {
         </button>
       </div>
       {crear.isError && <p role="alert" className="text-sm text-red-700">{mensajeDeColeccion(crear.error)}</p>}
-      <p className="text-sm text-stone-500">Las colecciones nuevas son privadas. Después podés hacerlas públicas.</p>
+      <p className="text-sm text-stone-600">Las colecciones nuevas son privadas. Después podés hacerlas públicas.</p>
     </form>
   );
 }
@@ -52,7 +52,7 @@ export function PaginaMisColecciones() {
       {consulta.isSuccess && colecciones.length === 0 && (
         <div className="rounded-md border border-dashed border-stone-300 p-6 text-center">
           <p className="text-stone-700">Todavía no tenés colecciones.</p>
-          <p className="text-sm text-stone-500">Creá una arriba, o desde una receta con «Agregar a colección».</p>
+          <p className="text-sm text-stone-600">Creá una arriba, o desde una receta con «Agregar a colección».</p>
         </div>
       )}
       {colecciones.length > 0 && (

@@ -149,6 +149,15 @@ func (r *Repositorio) BorrarSesionesVencidas(ctx context.Context, usuarioID uuid
 	return nil
 }
 
+// BarrerSesionesVencidas implementa usuarios.Repositorio.
+func (r *Repositorio) BarrerSesionesVencidas(ctx context.Context, ahora time.Time, lote int) (int, error) {
+	n, err := r.q(ctx).BarrerSesionesVencidas(ctx, BarrerSesionesVencidasParams{Ahora: ahora, Lote: int32(lote)}) //nolint:gosec // lote es una constante chica
+	if err != nil {
+		return 0, fmt.Errorf("barrer sesiones vencidas: %w", err)
+	}
+	return int(n), nil
+}
+
 // EnTx implementa usuarios.Repositorio.
 func (r *Repositorio) EnTx(ctx context.Context, fn func(ctx context.Context) error) error {
 	return db.EnTx(ctx, r.pool, fn)

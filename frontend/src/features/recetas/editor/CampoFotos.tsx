@@ -66,7 +66,7 @@ export function CampoFotos({ fotos, errores, dispatch, onSubiendo }: Props) {
   return (
     <fieldset className="space-y-3">
       <legend className="text-lg font-semibold">Fotos</legend>
-      <p id={`${id}-ayuda`} className="text-sm text-stone-500">
+      <p id={`${id}-ayuda`} className="text-sm text-stone-600">
         Hasta {FOTOS_MAX}. La primera es la portada. JPEG, PNG o WebP de hasta 10 MB.
       </p>
       {fotos.length > 0 && (

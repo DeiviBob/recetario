@@ -19,7 +19,7 @@ export function TarjetaResultado({ receta }: { receta: ResultadoReceta }) {
         <h2 className="font-semibold">
           <Link to={`/recetas/${receta.id}`} className="hover:text-orange-700">{receta.nombre}</Link>
         </h2>
-        <p className="text-sm text-stone-500">
+        <p className="text-sm text-stone-600">
           de {mostrarNick(receta.autor.nick)} · {receta.porcionesBase} porciones
         </p>
         <ListaTags tags={receta.tags} />

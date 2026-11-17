@@ -3,7 +3,7 @@ import { Link } from "react-router";
 import { esNoEncontrada, mensajeDeError } from "./mensajes";
 
 export function Cargando() {
-  return <p className="text-stone-500">Cargando…</p>;
+  return <p className="text-stone-600">Cargando…</p>;
 }
 
 /** Error al leer una receta: 404 = no existe o no la podés ver (sin distinguir, R8). */

@@ -93,7 +93,7 @@ function Detalle({ receta, esMia }: { receta: Receta; esMia: boolean }) {
           <h1 className="text-3xl font-semibold">{receta.nombre}</h1>
           <EtiquetaVisibilidad visibilidad={receta.visibilidad} />
         </div>
-        <p className="text-sm text-stone-500">
+        <p className="text-sm text-stone-600">
           por <EnlaceAutor nick={receta.autor.nick} />
         </p>
         <BasadaEn receta={receta} />
@@ -113,7 +113,7 @@ function Detalle({ receta, esMia }: { receta: Receta; esMia: boolean }) {
         </h2>
         <SelectorPorciones valor={elegidas} base={receta.porcionesBase} onCambiar={setElegidas} />
         {receta.ingredientes.length === 0 ? (
-          <p className="text-stone-500">Sin ingredientes.</p>
+          <p className="text-stone-600">Sin ingredientes.</p>
         ) : (
           <ul className="space-y-1">
             {receta.ingredientes.map((ing) => {
@@ -129,7 +129,7 @@ function Detalle({ receta, esMia }: { receta: Receta; esMia: boolean }) {
                   {cantidad && <span className="font-semibold">{cantidad} </span>}
                   <span>{ing.nombre}</span>
                   {ing.nota && (
-                    <span className="text-stone-500">
+                    <span className="text-stone-600">
                       {" — "}
                       <TextoConReferencias texto={ing.nota} resueltas={resueltas} />
                     </span>
@@ -146,7 +146,7 @@ function Detalle({ receta, esMia }: { receta: Receta; esMia: boolean }) {
           Pasos
         </h2>
         {receta.pasos.length === 0 ? (
-          <p className="text-stone-500">Sin pasos.</p>
+          <p className="text-stone-600">Sin pasos.</p>
         ) : (
           <ol className="list-decimal space-y-2 pl-6">
             {receta.pasos.map((p) => (

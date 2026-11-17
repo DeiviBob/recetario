@@ -433,9 +433,23 @@ func (s *Servicio) detalle(ctx context.Context, r Receta, elegidas int, viewer u
 		return Detalle{}, err
 	}
 	resueltas := make(map[uuid.UUID]ReferenciaResuelta, len(refs))
+	ocultas := map[uuid.UUID]bool{}
 	for _, id := range refs {
 		nombre, ok := visibles[id]
 		resueltas[id] = ReferenciaResuelta{Disponible: ok, Nombre: nombre}
+		if !ok {
+			ocultas[id] = true
+		}
+	}
+	// Quien no es el autor no recibe el id de las que no ve (R8, §13.37). El autor sí:
+	// las necesita para editar (§13.14).
+	if viewer != r.UsuarioID && len(ocultas) > 0 {
+		var mapa map[uuid.UUID]uuid.UUID
+		r.Contenido, refs, mapa = OcultarReferencias(r.Contenido, refs, ocultas)
+		for real, oculta := range mapa {
+			delete(resueltas, real)
+			resueltas[oculta] = ReferenciaResuelta{}
+		}
 	}
 	basada, err := s.resolverBasadaEn(ctx, &r, visibles)
 	if err != nil {

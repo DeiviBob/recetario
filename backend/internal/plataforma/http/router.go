@@ -39,10 +39,11 @@ func esSubidaDeMedia(r *http.Request) bool {
 func NuevoRouter(logger *slog.Logger, opc Opciones, montajes ...Montaje) http.Handler {
 	r := chi.NewRouter()
 	media := Prefijo + "/media"
-	// Orden: el request id primero (lo usan los logs), el log de acceso afuera
+	// Orden: los headers de seguridad antes que nada (también en un 500 o un 404),
+	// después el request id (lo usan los logs), el log de acceso afuera
 	// del recover para registrar también los 500 por panic. CSRF antes que la
 	// sesión: una escritura de un origen ajeno ni siquiera toca la base.
-	r.Use(RequestID, LogAcceso(logger), Recuperar(logger),
+	r.Use(EncabezadosSeguridad, RequestID, LogAcceso(logger), Recuperar(logger),
 		Timeout(PlazoSolicitud, esSubidaDeMedia), LimiteCuerpo(LimiteCuerpoBytes, media),
 		IP, ProtegerEscrituras(opc.OrigenesPermitidos, media))
 	r.Use(opc.Middlewares...)

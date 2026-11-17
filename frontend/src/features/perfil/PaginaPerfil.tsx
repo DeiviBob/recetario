@@ -37,7 +37,7 @@ function Recetas({ nick }: { nick: string }) {
   const recetas = consulta.data?.pages.flatMap((p) => p.recetas) ?? [];
   if (consulta.isPending) return <Cargando />;
   if (consulta.isError) return <ErrorConReintento reintentar={() => { void consulta.refetch(); }} />;
-  if (recetas.length === 0) return <p role="status" className="text-stone-500">{mostrarNick(nick)} todavía no publicó recetas.</p>;
+  if (recetas.length === 0) return <p role="status" className="text-stone-600">{mostrarNick(nick)} todavía no publicó recetas.</p>;
   return (
     <div className="space-y-3">
       <ul aria-label="Recetas públicas" className="grid gap-3 sm:grid-cols-2" aria-busy={consulta.isFetching}>
@@ -53,7 +53,7 @@ function Colecciones({ nick }: { nick: string }) {
   const colecciones = consulta.data?.pages.flatMap((p) => p.colecciones) ?? [];
   if (consulta.isPending) return <Cargando />;
   if (consulta.isError) return <ErrorConReintento reintentar={() => { void consulta.refetch(); }} />;
-  if (colecciones.length === 0) return <p role="status" className="text-stone-500">{mostrarNick(nick)} todavía no tiene colecciones públicas.</p>;
+  if (colecciones.length === 0) return <p role="status" className="text-stone-600">{mostrarNick(nick)} todavía no tiene colecciones públicas.</p>;
   return (
     <div className="space-y-3">
       <ul aria-label="Colecciones públicas" className="grid gap-3 sm:grid-cols-2" aria-busy={consulta.isFetching}>
@@ -100,7 +100,7 @@ function Perfil({ nick }: { nick: string }) {
       <header className="space-y-1">
         <h1 id="titulo-perfil" className="text-3xl font-semibold">{mostrarNick(p.nick)}</h1>
         {yo.data?.nick === p.nick && (
-          <p className="text-sm text-stone-500">Así ven tu perfil otras personas: solo lo que es público.</p>
+          <p className="text-sm text-stone-600">Así ven tu perfil otras personas: solo lo que es público.</p>
         )}
       </header>
       <div role="tablist" aria-label="Contenido del perfil" className="flex gap-2 border-b border-stone-200">
