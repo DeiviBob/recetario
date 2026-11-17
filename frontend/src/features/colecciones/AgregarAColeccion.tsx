@@ -62,7 +62,7 @@ function Dialogo({ recetaId, nombre, onCerrar }: Props & { onCerrar: () => void 
   const { ref, onKeyDown } = useDialogo(cerrar);
 
   return (
-    <div className="fixed inset-0 z-10 flex items-center justify-center bg-stone-900/40 p-4"
+    <div className="fixed inset-0 z-30 flex items-center justify-center bg-stone-900/40 p-4"
       onClick={(e) => { if (e.target === e.currentTarget) cerrar(); }}>
       <div ref={ref} role="dialog" aria-modal="true" aria-labelledby={`${id}-titulo`} onKeyDown={onKeyDown}
         className="flex max-h-[90dvh] w-full max-w-md flex-col gap-4 rounded-lg bg-white p-5 shadow-lg">

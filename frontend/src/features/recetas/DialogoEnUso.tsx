@@ -31,7 +31,7 @@ export function DialogoEnUso({ accion, nombre, detalle, ocupado, onConfirmar, on
   const visiblesMasDe = detalle.masDe && detalle.visibles >= TOPE_EN_USO;
   const ocultasMasDe = detalle.masDe && detalle.ocultas >= TOPE_EN_USO;
   return (
-    <div className="fixed inset-0 z-10 flex items-center justify-center bg-stone-900/40 p-4">
+    <div className="fixed inset-0 z-30 flex items-center justify-center bg-stone-900/40 p-4">
       <div role="alertdialog" aria-modal="true" aria-labelledby="en-uso-titulo" aria-describedby="en-uso-texto"
         className="w-full max-w-md space-y-4 rounded-lg bg-white p-5 shadow-lg"
         onKeyDown={(e) => {

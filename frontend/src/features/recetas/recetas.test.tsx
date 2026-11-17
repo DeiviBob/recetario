@@ -308,6 +308,32 @@ describe("editor: tags", () => {
     await u.click(screen.getByRole("button", { name: "Quitar #salsa" }));
     expect(chips()).toEqual(["#cocina-paraguaya✕", "#sopa✕"]);
   });
+
+  it("las sugerencias flotan, se cierran con Escape y vuelven al escribir", async () => {
+    apiRecetas({
+      "GET /auth/yo": CON_SESION,
+      "GET /mis/tags": { status: 200, cuerpo: { tags: ["salsa", "sopa"] } },
+    });
+    renderizarApp("/recetas/nueva");
+    const u = userEvent.setup();
+    const campo = await screen.findByLabelText("Tags");
+    await u.type(campo, "s");
+    const lista = await screen.findByTestId("lista-tags");
+    // Flotante: no ocupa lugar en la página (abrirla o cerrarla no mueve "Guardar").
+    expect(lista.className).toMatch(/\babsolute\b/);
+    expect(lista).toHaveAttribute("data-lado", "abajo");
+
+    await u.keyboard("{Escape}");
+    expect(screen.queryByTestId("lista-tags")).not.toBeInTheDocument();
+    // Escape no agrega ni borra lo escrito; el campo sigue enfocado.
+    expect(campo).toHaveValue("s");
+    expect(campo).toHaveFocus();
+
+    await u.type(campo, "o");
+    expect(await screen.findByTestId("lista-tags")).toBeInTheDocument();
+    await u.tab(); // clic afuera / salir del campo también las cierra
+    expect(screen.queryByTestId("lista-tags")).not.toBeInTheDocument();
+  });
 });
 
 describe("editor: edición", () => {

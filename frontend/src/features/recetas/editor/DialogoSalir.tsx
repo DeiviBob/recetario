@@ -6,7 +6,7 @@ import { claseBotonPrimario, claseBotonSecundario } from "../../../shared/ui/est
 export function DialogoSalir({ blocker }: { blocker: Blocker }) {
   if (blocker.state !== "blocked") return null;
   return (
-    <div className="fixed inset-0 z-10 flex items-center justify-center bg-stone-900/40 p-4">
+    <div className="fixed inset-0 z-30 flex items-center justify-center bg-stone-900/40 p-4">
       <div role="alertdialog" aria-modal="true" aria-labelledby="salir-titulo"
         className="w-full max-w-sm space-y-4 rounded-lg bg-white p-5 shadow-lg">
         <h2 id="salir-titulo" className="font-semibold">

@@ -114,7 +114,15 @@ test("tags normalizados, sin repetir y hasta 20", async ({ page }) => {
   // 21 tags: el editor avisa antes de enviar…
   await page.goto("/recetas/nueva");
   await page.getByLabel("Nombre", { exact: true }).fill("Muchos tags");
-  await page.getByLabel("Tags", { exact: true }).fill(Array.from({ length: 21 }, (_, i) => `t${String(i)}`).join(","));
+  // Uno por uno con Enter, y se espera a ver los 21 chips antes de guardar. Que el texto
+  // pendiente se agregue al guardar lo cubren el Vitest «parsea ½, agrega el tag pendiente al
+  // guardar…», el primer bloque de este test (fill + Guardar) y listas-flotantes.spec.ts.
+  const tags = page.getByLabel("Tags", { exact: true });
+  for (let i = 0; i < 21; i++) {
+    await tags.fill(`t${String(i)}`);
+    await tags.press("Enter");
+  }
+  await expect(page.getByRole("list", { name: "Tags de la receta" }).getByRole("listitem")).toHaveCount(21);
   await page.getByRole("button", { name: "Guardar" }).click();
   await expect(page.getByText("Podés poner hasta 20 tags.")).toBeVisible();
 

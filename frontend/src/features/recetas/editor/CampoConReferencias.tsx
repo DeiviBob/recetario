@@ -1,6 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 
 import { useDebounce } from "../../../shared/hooks/useDebounce";
+import { useListaFlotante } from "../../../shared/hooks/useListaFlotante";
 import { mostrarNick } from "../../../shared/reglas/nick";
 import { armarReferencia, parsearReferencias } from "../../../shared/reglas/referencias";
 import { useReferenciables } from "../api";
@@ -45,6 +46,7 @@ export function CampoConReferencias(props: Props) {
   const sugeridas = useReferenciables(q.trim(), excluir, consulta !== null);
   const opciones = consulta ? (sugeridas.data ?? []) : [];
   const abierta = consulta !== null;
+  const { anclaRef, listaRef, lado, clase: claseLista, estilo: estiloLista } = useListaFlotante(abierta);
 
   useLayoutEffect(() => {
     const pos = cursorPendiente.current;
@@ -116,42 +118,46 @@ export function CampoConReferencias(props: Props) {
   else estado = `${String(opciones.length)} ${opciones.length === 1 ? "receta" : "recetas"}. Flechas para elegir, Enter para insertar.`;
 
   return (
-    <div className="relative w-full">
-      {multilinea ? (
-        <textarea ref={(el) => { elemento.current = el; }} rows={2} {...comunes} />
-      ) : (
-        <input ref={(el) => { elemento.current = el; }} {...comunes} />
-      )}
+    <div className="w-full">
+      {/* La lista flota junto al campo (no debajo de "Usa: …"): abrirla no mueve la página. */}
+      <div ref={anclaRef} className="relative">
+        {multilinea ? (
+          <textarea ref={(el) => { elemento.current = el; }} rows={2} {...comunes} />
+        ) : (
+          <input ref={(el) => { elemento.current = el; }} {...comunes} />
+        )}
+        {consulta && (
+          <div ref={listaRef} data-testid="lista-referencias" data-lado={lado}
+            className={claseLista} style={estiloLista}>
+            <p aria-live="polite" className="px-3 py-2 text-xs text-stone-500">
+              {estado}
+              {!sugeridas.isError && (consulta.q.trim().length < CON_PUBLICAS) && " Escribí 3 letras o más para buscar también en recetas públicas."}
+            </p>
+            {opciones.length > 0 && (
+              <ul id={listaId} role="listbox" aria-label="Recetas para usar" className="py-1">
+                {opciones.map((op, i) => (
+                  <li key={op.id} id={`${listaId}-${String(i)}`} role="option" aria-selected={i === activa}
+                    className={`cursor-pointer px-3 py-1.5 text-sm ${i === activa ? "bg-orange-100" : "hover:bg-stone-100"}`}
+                    // mousedown + preventDefault: el campo no pierde el foco (el blur cerraría la lista).
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      insertar(i);
+                    }}
+                    onMouseEnter={() => { setActiva(i); }}>
+                    <span className="font-medium">{op.nombre}</span>{" "}
+                    <span className="text-stone-500">{op.esMia ? "· mía" : `· ${mostrarNick(op.autor.nick)}`}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+      </div>
       <p id={`${id}-ayuda`} className="sr-only">
         Para usar otra receta escribí dos corchetes, [[, y elegila de la lista.
       </p>
       {usadas.length > 0 && (
         <p className="mt-1 text-xs text-stone-500">Usa: {usadas.join(", ")}</p>
-      )}
-      {consulta && (
-        <div className="absolute left-0 right-0 z-20 mt-1 rounded-md border border-stone-300 bg-white shadow-lg">
-          <p aria-live="polite" className="px-3 py-2 text-xs text-stone-500">
-            {estado}
-            {!sugeridas.isError && (consulta.q.trim().length < CON_PUBLICAS) && " Escribí 3 letras o más para buscar también en recetas públicas."}
-          </p>
-          {opciones.length > 0 && (
-            <ul id={listaId} role="listbox" aria-label="Recetas para usar" className="max-h-60 overflow-y-auto py-1">
-              {opciones.map((op, i) => (
-                <li key={op.id} id={`${listaId}-${String(i)}`} role="option" aria-selected={i === activa}
-                  className={`cursor-pointer px-3 py-1.5 text-sm ${i === activa ? "bg-orange-100" : "hover:bg-stone-100"}`}
-                  // mousedown + preventDefault: el campo no pierde el foco (el blur cerraría la lista).
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    insertar(i);
-                  }}
-                  onMouseEnter={() => { setActiva(i); }}>
-                  <span className="font-medium">{op.nombre}</span>{" "}
-                  <span className="text-stone-500">{op.esMia ? "· mía" : `· ${mostrarNick(op.autor.nick)}`}</span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
       )}
     </div>
   );

@@ -621,6 +621,11 @@ Editor:
 - 409 `receta_en_uso` al borrar o al pasar a privada: diálogo con la lista y "Borrar igual" /
   "Hacerla privada igual" (reenvía con `?confirmar=true`).
 - Tags tipo "chips" con sugerencias de `/mis/tags`.
+- **Listas flotantes** (sugerencias de tags y autocompletado de `[[`, `shared/hooks/useListaFlotante.ts`):
+  `position: absolute` junto al campo, así abrirlas o cerrarlas no mueve la página. Se abren
+  debajo; si ahí no entran y arriba hay más lugar, encima, con el alto limitado al espacio libre
+  (máx. 240 px, después scroll). Se cierran con Escape y al salir del campo (clic afuera).
+  Escala de z-index: listas flotantes `z-20`, diálogos modales `z-30`.
 - Fotos: se suben al elegirlas (`POST /media`, una por archivo) y aparecen en miniatura con
   "Portada" en la primera; subir / bajar, quitar y descripción. "Guardar" espera a que
   terminen. Errores por archivo según `codigo`. Hasta 10. En el detalle, galería (pantalla
@@ -841,3 +846,14 @@ Editor:
     ruta de invitados con la sesión todavía cargada rebotaba, y descartar la sesión antes hacía que
     `/cuenta` (protegida) redirigiera primero.
   - La base de carga estaba en la migración 00009: se le aplicaron 00010 y 00011 para medir.
+  - **e2e intermitente de tags** (`recetas.spec.ts` › "tags normalizados", 5/30 con 8 workers):
+    no era el texto pendiente. Al enfocar Tags, la sugerencia pide `/mis/tags?prefijo=` (el
+    prefijo con espera de 250 ms todavía está vacío) y el cuadro "Ya usaste:" aparecía **en el
+    flujo**, empujando "Guardar". El `mousedown` del clic sacaba el foco, el cuadro se cerraba, el
+    botón subía y el clic se perdía; bajo carga la respuesta llegaba justo en ese momento. Le pasaba
+    también a una persona real. Arreglo: las sugerencias flotan (y la lista de `[[`, que ya era
+    `absolute`, se da vuelta en el borde inferior), y los chips reales tienen borde transparente de
+    1 px como la vista previa (había 2 px de diferencia). Regresión en `e2e/listas-flotantes.spec.ts`
+    (un solo clic guarda y un solo POST; "Guardar" no se mueve al abrir ni al cerrar; cerca del borde
+    se abre hacia arriba y entera en pantalla). El test de tags carga los 21 con Enter y espera los
+    21 chips antes de guardar.
