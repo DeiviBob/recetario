@@ -31,8 +31,10 @@ const codigoCancelada = "57014"
 type Repositorio struct {
 	pool  *pgxpool.Pool
 	plazo time.Duration
-	// envolver permite a los tests de carga capturar los planes (EXPLAIN ANALYZE).
+	// envolver permite a los tests capturar las consultas (EXPLAIN ANALYZE, conteos).
 	envolver func(db.DBTX) db.DBTX
+	// soloIndice saltea la ventana: el test de equivalencia compara los dos caminos.
+	soloIndice bool
 }
 
 var _ busqueda.Repositorio = (*Repositorio)(nil)
@@ -110,14 +112,16 @@ func (r *Repositorio) Nivel(ctx context.Context, a busqueda.Alcance, nivel int, 
 	if !a.Publicas {
 		return r.nivelMias(ctx, a.Usuario, nivel, c, limite)
 	}
-	filas, err := r.nivelVentana(ctx, nivel, c, limite)
-	if err != nil || len(filas) >= limite {
-		return filas, err
+	if !r.soloIndice {
+		filas, err := r.nivelVentana(ctx, nivel, c, limite)
+		if err != nil || len(filas) >= limite {
+			return filas, err
+		}
 	}
 	if err := r.exec(ctx, "SET LOCAL enable_indexscan = off", "SET LOCAL enable_seqscan = off"); err != nil {
 		return nil, err
 	}
-	filas, err = r.nivelIndice(ctx, nivel, c, limite)
+	filas, err := r.nivelIndice(ctx, nivel, c, limite)
 	if errR := r.exec(ctx, "SET LOCAL enable_indexscan = on", "SET LOCAL enable_seqscan = on"); err == nil {
 		err = errR
 	}
