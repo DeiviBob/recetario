@@ -197,6 +197,19 @@ func (s *Servicio) Asociar(ctx context.Context, usuario, recetaID uuid.UUID, med
 	return nil, s.repo.Desasociar(ctx, recetaID, mediaIDs, ahora)
 }
 
+// TransferirA pasa a destino la media de las recetas (lo usa recetas al conservar las
+// públicas de una cuenta borrada, R15), en la transacción del borrado.
+func (s *Servicio) TransferirA(ctx context.Context, recetaIDs []uuid.UUID, destino uuid.UUID) error {
+	return s.repo.Transferir(ctx, recetaIDs, destino)
+}
+
+// LiberarDe deja sin receta toda la media que le queda al usuario (borrado de cuenta,
+// después de TransferirA): no se sirve más y la limpieza la borra a las 24 h. Una
+// cuenta eliminada no se restaura, así que no hace falta conservar sus fotos (§14, Fase 7).
+func (s *Servicio) LiberarDe(ctx context.Context, usuarioID uuid.UUID) error {
+	return s.repo.LiberarDe(ctx, usuarioID, s.ahora())
+}
+
 func contiene(ids []uuid.UUID, id uuid.UUID) bool {
 	for _, x := range ids {
 		if x == id {

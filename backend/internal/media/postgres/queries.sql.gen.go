@@ -116,6 +116,23 @@ func (q *Queries) DesasociarMedia(ctx context.Context, arg DesasociarMediaParams
 	return err
 }
 
+const liberarMediaDe = `-- name: LiberarMediaDe :exec
+UPDATE media SET receta_id = NULL, asociado_en = $1::timestamptz
+WHERE usuario_id = $2 AND receta_id IS NOT NULL
+`
+
+type LiberarMediaDeParams struct {
+	Ahora     time.Time
+	UsuarioID uuid.UUID
+}
+
+// Borrado de cuenta: toda la media que le queda al usuario (de recetas borradas ahora o
+// antes) queda sin receta y la limpieza la borra a las 24 h. Índice media_usuario.
+func (q *Queries) LiberarMediaDe(ctx context.Context, arg LiberarMediaDeParams) error {
+	_, err := q.db.Exec(ctx, liberarMediaDe, arg.Ahora, arg.UsuarioID)
+	return err
+}
+
 const mediaHuerfanas = `-- name: MediaHuerfanas :many
 SELECT id, usuario_id, receta_id, clave_miniatura, clave_pantalla, ancho, alto, bytes, creado_en
 FROM media
@@ -206,4 +223,20 @@ func (q *Queries) MediaPorID(ctx context.Context, id uuid.UUID) (MediaPorIDRow, 
 		&i.CreadoEn,
 	)
 	return i, err
+}
+
+const transferirMedia = `-- name: TransferirMedia :exec
+UPDATE media SET usuario_id = $1::uuid
+WHERE receta_id = ANY ($2::uuid[])
+`
+
+type TransferirMediaParams struct {
+	Destino   uuid.UUID
+	RecetaIds []uuid.UUID
+}
+
+// Borrado de cuenta con recetas conservadas (R15): su media pasa al anónimo (media_receta).
+func (q *Queries) TransferirMedia(ctx context.Context, arg TransferirMediaParams) error {
+	_, err := q.db.Exec(ctx, transferirMedia, arg.Destino, arg.RecetaIds)
+	return err
 }

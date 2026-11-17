@@ -64,6 +64,55 @@ func (q *Queries) ActualizarReceta(ctx context.Context, arg ActualizarRecetaPara
 	return version, err
 }
 
+const anonimizarPublicas = `-- name: AnonimizarPublicas :many
+UPDATE recetas SET usuario_id = $1
+WHERE usuario_id = $2 AND eliminado_en IS NULL AND visibilidad = 'publica'
+RETURNING id
+`
+
+type AnonimizarPublicasParams struct {
+	Anonimo   uuid.UUID
+	UsuarioID uuid.UUID
+}
+
+// R15: las públicas vigentes pasan al autor anónimo. Sin tocar actualizada_en ni version
+// (no suben en la búsqueda, que ordena por la más nueva).
+func (q *Queries) AnonimizarPublicas(ctx context.Context, arg AnonimizarPublicasParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, anonimizarPublicas, arg.Anonimo, arg.UsuarioID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const bloquearRecetasDeCuenta = `-- name: BloquearRecetasDeCuenta :exec
+SELECT id FROM recetas
+WHERE (usuario_id = $1 AND eliminado_en IS NULL) OR basada_en_usuario_id = $1
+ORDER BY id
+FOR UPDATE
+`
+
+// Borrado de cuenta (ARQUITECTURA §9): bloquea, en orden de id, las vigentes del usuario
+// y las copias de sus recetas (R15). Con un solo orden global, dos borrados de cuenta
+// con copias cruzadas no se bloquean mutuamente. recetas_usuario_actualizada +
+// recetas_basada_en_usuario (BitmapOr).
+func (q *Queries) BloquearRecetasDeCuenta(ctx context.Context, usuarioID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, bloquearRecetasDeCuenta, usuarioID)
+	return err
+}
+
 const borrarReferencias = `-- name: BorrarReferencias :exec
 DELETE FROM receta_referencias WHERE receta_id = $1
 `
@@ -190,6 +239,25 @@ func (q *Queries) ContarUsadaEn(ctx context.Context, arg ContarUsadaEnParams) (C
 	return i, err
 }
 
+const contarVigentesDeUsuario = `-- name: ContarVigentesDeUsuario :one
+SELECT count(*)::int AS cantidad
+FROM (SELECT 1 FROM recetas WHERE usuario_id = $1 AND eliminado_en IS NULL LIMIT $2::int) t
+`
+
+type ContarVigentesDeUsuarioParams struct {
+	UsuarioID uuid.UUID
+	Tope      int32
+}
+
+// Tope de recetas por usuario (ARQUITECTURA §5): cuenta hasta @tope sobre
+// recetas_usuario_actualizada (index-only); no hace falta saber cuántas más hay.
+func (q *Queries) ContarVigentesDeUsuario(ctx context.Context, arg ContarVigentesDeUsuarioParams) (int32, error) {
+	row := q.db.QueryRow(ctx, contarVigentesDeUsuario, arg.UsuarioID, arg.Tope)
+	var cantidad int32
+	err := row.Scan(&cantidad)
+	return cantidad, err
+}
+
 const crearReceta = `-- name: CrearReceta :exec
 INSERT INTO recetas (
   id, usuario_id, visibilidad, nombre, porciones_base,
@@ -252,6 +320,22 @@ func (q *Queries) EliminarReceta(ctx context.Context, arg EliminarRecetaParams) 
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const eliminarVigentesDeUsuario = `-- name: EliminarVigentesDeUsuario :exec
+UPDATE recetas SET eliminado_en = $1::timestamptz
+WHERE usuario_id = $2 AND eliminado_en IS NULL
+`
+
+type EliminarVigentesDeUsuarioParams struct {
+	EliminadoEn time.Time
+	UsuarioID   uuid.UUID
+}
+
+// Soft delete del resto (privadas, o todas sin conservar).
+func (q *Queries) EliminarVigentesDeUsuario(ctx context.Context, arg EliminarVigentesDeUsuarioParams) error {
+	_, err := q.db.Exec(ctx, eliminarVigentesDeUsuario, arg.EliminadoEn, arg.UsuarioID)
+	return err
 }
 
 const insertarReferencias = `-- name: InsertarReferencias :exec
@@ -395,6 +479,22 @@ func (q *Queries) ListarRecetasDeUsuario(ctx context.Context, arg ListarRecetasD
 		return nil, err
 	}
 	return items, nil
+}
+
+const reasignarBasadaEn = `-- name: ReasignarBasadaEn :exec
+UPDATE recetas SET basada_en_usuario_id = $1
+WHERE basada_en_usuario_id = $2
+`
+
+type ReasignarBasadaEnParams struct {
+	Anonimo   uuid.NullUUID
+	UsuarioID uuid.NullUUID
+}
+
+// R15: ninguna copia sigue mostrando el id del usuario eliminado (también las borradas).
+func (q *Queries) ReasignarBasadaEn(ctx context.Context, arg ReasignarBasadaEnParams) error {
+	_, err := q.db.Exec(ctx, reasignarBasadaEn, arg.Anonimo, arg.UsuarioID)
+	return err
 }
 
 const recetaPorID = `-- name: RecetaPorID :one

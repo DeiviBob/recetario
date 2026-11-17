@@ -148,3 +148,58 @@ func (r *Repositorio) BorrarSesionesVencidas(ctx context.Context, usuarioID uuid
 	}
 	return nil
 }
+
+// EnTx implementa usuarios.Repositorio.
+func (r *Repositorio) EnTx(ctx context.Context, fn func(ctx context.Context) error) error {
+	return db.EnTx(ctx, r.pool, fn)
+}
+
+// HashPorID implementa usuarios.Repositorio.
+func (r *Repositorio) HashPorID(ctx context.Context, id uuid.UUID) (string, error) {
+	h, err := r.q(ctx).HashPorID(ctx, id)
+	if err != nil {
+		return "", noEncontrado(err)
+	}
+	return h.String, nil
+}
+
+// BloquearParaEliminar implementa usuarios.Repositorio. El plazo vale hasta el fin de
+// la transacción (set_config local = SET LOCAL lock_timeout).
+func (r *Repositorio) BloquearParaEliminar(ctx context.Context, id uuid.UUID, plazo time.Duration) (string, error) {
+	if err := r.q(ctx).FijarPlazoBloqueo(ctx, fmt.Sprintf("%dms", max(plazo.Milliseconds(), 1))); err != nil {
+		return "", fmt.Errorf("lock_timeout: %w", err)
+	}
+	h, err := r.q(ctx).BloquearParaEliminar(ctx, id)
+	if err != nil {
+		return "", noEncontrado(err)
+	}
+	return h.String, nil
+}
+
+// MarcarEliminado implementa usuarios.Repositorio.
+func (r *Repositorio) MarcarEliminado(ctx context.Context, id uuid.UUID, ahora time.Time) error {
+	if err := r.q(ctx).MarcarEliminado(ctx, MarcarEliminadoParams{ID: id, Ahora: pgtype.Timestamptz{Time: ahora, Valid: true}}); err != nil {
+		return fmt.Errorf("marcar eliminado: %w", err)
+	}
+	return nil
+}
+
+// BorrarSesionesDe implementa usuarios.Repositorio.
+func (r *Repositorio) BorrarSesionesDe(ctx context.Context, usuarioID uuid.UUID) error {
+	if err := r.q(ctx).BorrarSesionesDe(ctx, usuarioID); err != nil {
+		return fmt.Errorf("borrar sesiones: %w", err)
+	}
+	return nil
+}
+
+// BloquearVigente implementa usuarios.Repositorio.
+func (r *Repositorio) BloquearVigente(ctx context.Context, id uuid.UUID) (bool, error) {
+	_, err := r.q(ctx).BloquearVigente(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("bloquear usuario: %w", err)
+	}
+	return true, nil
+}

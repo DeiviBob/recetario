@@ -154,6 +154,8 @@ paths:
         apuntar a una receta visible para el autor (propia o pública), si no →
         `422 referencia_invalida` con `ref`. Si la receta forma un ciclo (R6) se guarda
         igual y `avisos` trae `ciclo_referencias`.
+        Tope de 5000 recetas vigentes por usuario (privadas y públicas) →
+        `422 demasiadas_recetas` en el campo `recetas`.
       requestBody:
         required: true
         content:
@@ -461,6 +463,45 @@ paths:
                 $ref: "#/components/schemas/ListaTags"
         "401":
           $ref: "#/components/responses/NoAutorizado"
+
+  /usuarios/yo:
+    delete:
+      tags: [usuarios]
+      operationId: eliminarCuenta
+      summary: Elimina la cuenta de la sesión (ARQUITECTURA §9)
+      description: |
+        Pide la contraseña. Con `conservarPublicas: true` las recetas públicas pasan a
+        `@anonimo` (R15) con sus fotos; el resto de las recetas, las colecciones y las
+        sesiones se borran. El nick no se libera. Todo ocurre en una transacción: si algo
+        falla (por ejemplo, otra operación tiene bloqueada una receta) no cambia nada y la
+        respuesta es `503 tiempo_agotado`. Límite: 5 intentos por hora por usuario y 30 por
+        hora por IP.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EliminarCuenta"
+      responses:
+        "204":
+          description: Cuenta eliminada; la respuesta borra la cookie.
+          headers:
+            Set-Cookie:
+              $ref: "#/components/headers/CookieSesion"
+        "400":
+          $ref: "#/components/responses/SolicitudInvalida"
+        "401":
+          $ref: "#/components/responses/NoAutorizado"
+        "403":
+          description: "`contrasena_incorrecta` (la sesión sigue valiendo)."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problema"
+        "429":
+          $ref: "#/components/responses/DemasiadosIntentos"
+        "503":
+          $ref: "#/components/responses/NoDisponible"
 
   /usuarios/{nick}:
     parameters:
@@ -1118,6 +1159,21 @@ components:
           type: string
           description: 8 a 128 caracteres, sin reglas de composición.
           format: password
+
+    EliminarCuenta:
+      type: object
+      required: [contrasena, conservarPublicas]
+      properties:
+        contrasena:
+          type: string
+          format: password
+        conservarPublicas:
+          type: boolean
+          description: |
+            true = las recetas públicas siguen disponibles como `@anonimo`. Obligatorio:
+            si falta → `400` (no se toma como `false`: borraría las públicas).
+          # Puntero en Go para distinguir "falta" de false (el strict server no valida required).
+          x-go-type: "*bool"
 
     Usuario:
       type: object
@@ -1860,7 +1916,8 @@ components:
         (campo `fotos[i].mediaId`),
         `tag_muy_largo`, `demasiados_tags` (campo `tags`), `visibilidad_invalida`,
         `limite_invalido`, `referencia_invalida` y `referencia_propia` (campo del texto,
-        ej. `pasos[1].texto`, con `ref`), `demasiadas_referencias` (campo `referencias`).
+        ej. `pasos[1].texto`, con `ref`), `demasiadas_referencias` (campo `referencias`),
+        `demasiadas_recetas` (campo `recetas`: 5000 por usuario).
         Códigos de colecciones: `nombre_vacio`, `muy_largo` (campos `nombre`, `descripcion`),
         `visibilidad_invalida`, `limite_invalido`, `receta_invalida` (campo `recetaId`),
         `posicion_invalida` (campo `posicion`, negativa),
@@ -1899,7 +1956,7 @@ components:
           schema:
             $ref: "#/components/schemas/Problema"
     NoDisponible:
-      description: El servicio no está disponible.
+      description: "`tiempo_agotado`: la operación no terminó a tiempo (no cambió nada)."
       content:
         application/problem+json:
           schema:

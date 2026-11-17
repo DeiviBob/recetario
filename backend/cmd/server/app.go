@@ -41,6 +41,7 @@ type app struct {
 	handler  http.Handler
 	media    *media.Servicio
 	busqueda *busqueda.Servicio
+	usuarios *usuarios.Servicio
 	cerrar   func() error
 }
 
@@ -80,6 +81,8 @@ func armar(cfg config.Config, pool *pgxpool.Pool, logger *slog.Logger, argon usu
 	// nicks; usuarios cuenta lo público del perfil con recetas y colecciones.
 	coleccionesSvc := colecciones.NuevoServicio(coleccionespg.NuevoRepositorio(pool), recetasSvc, usuariosSvc, time.Now)
 	usuariosSvc.UsarContadores(recetasSvc, coleccionesSvc)
+	// El borrado de cuenta (§9) anonimiza o borra recetas (y su media) y borra colecciones.
+	usuariosSvc.UsarBorrado(recetasSvc, coleccionesSvc)
 
 	router := phttp.NuevoRouter(logger,
 		phttp.Opciones{
@@ -93,7 +96,7 @@ func armar(cfg config.Config, pool *pgxpool.Pool, logger *slog.Logger, argon usu
 		busquedahttp.Montar(busquedahttp.NuevoServidor(busquedaSvc), logger),
 		coleccioneshttp.Montar(coleccioneshttp.NuevoServidor(coleccionesSvc), logger),
 	)
-	return app{handler: router, media: mediaSvc, busqueda: busquedaSvc, cerrar: almacen.Cerrar}, nil
+	return app{handler: router, media: mediaSvc, busqueda: busquedaSvc, usuarios: usuariosSvc, cerrar: almacen.Cerrar}, nil
 }
 
 // PlazoBusqueda es el statement_timeout de cada consulta de búsqueda (ARQUITECTURA §6).

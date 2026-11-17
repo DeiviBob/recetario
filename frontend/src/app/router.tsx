@@ -7,6 +7,7 @@ import { PaginaTag } from "../features/busqueda/PaginaTag";
 import { RutaProtegida, RutaSoloInvitados } from "../features/auth/Rutas";
 import { PaginaColeccion } from "../features/colecciones/PaginaColeccion";
 import { PaginaMisColecciones } from "../features/colecciones/PaginaMisColecciones";
+import { PaginaCuenta, PaginaCuentaEliminada } from "../features/cuenta/PaginaCuenta";
 import { PaginaPerfil } from "../features/perfil/PaginaPerfil";
 import { PaginaEditarReceta } from "../features/recetas/PaginaEditarReceta";
 import { PaginaMisRecetas } from "../features/recetas/PaginaMisRecetas";
@@ -33,8 +34,11 @@ export const rutas: RouteObject[] = [
           { path: "recetas/nueva", element: <PaginaNuevaReceta /> },
           { path: "recetas/:id/editar", element: <PaginaEditarReceta /> },
           { path: "colecciones", element: <PaginaMisColecciones /> },
+          { path: "cuenta", element: <PaginaCuenta /> },
         ],
       },
+      // Pública: a donde lleva eliminar la cuenta (ya no hay sesión).
+      { path: "cuenta/eliminada", element: <PaginaCuentaEliminada /> },
       // Pública: una receta pública se puede ver sin sesión (la API decide).
       { path: "recetas/:id", element: <PaginaReceta /> },
       // Públicas: la búsqueda no pide sesión (con sesión, /tags/:tag muestra también las propias).

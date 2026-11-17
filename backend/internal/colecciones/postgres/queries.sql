@@ -1,9 +1,10 @@
 -- Colecciones (ARQUITECTURA §7, Fase 6). Toda lectura filtra eliminado_en IS NULL.
 
--- name: BloquearUsuario :exec
+-- name: BloquearUsuario :many
 -- Serializa las altas de colecciones de un usuario (tope de 100). FOR NO KEY UPDATE no
--- choca con el FOR KEY SHARE que toman las FK de recetas o sesiones al insertar.
-SELECT 1 FROM usuarios WHERE id = @usuario_id FOR NO KEY UPDATE;
+-- choca con el FOR KEY SHARE que toman las FK de recetas o sesiones al insertar. Si hay
+-- un borrado de cuenta en curso, espera y después no encuentra fila (cuenta eliminada).
+SELECT id FROM usuarios WHERE id = @usuario_id AND eliminado_en IS NULL FOR NO KEY UPDATE;
 
 -- name: ContarColeccionesDeUsuario :one
 -- Index-only sobre colecciones_usuario_actualizada.
@@ -115,3 +116,8 @@ FROM coleccion_recetas
 WHERE coleccion_id = @coleccion_id AND orden > @despues_de
 ORDER BY orden
 LIMIT @limite;
+
+-- name: EliminarColeccionesDe :exec
+-- Borrado de cuenta (ARQUITECTURA §9): todas sus colecciones (≤ 100, colecciones_usuario_actualizada).
+UPDATE colecciones SET eliminado_en = @eliminado_en::timestamptz
+WHERE usuario_id = @usuario_id AND eliminado_en IS NULL;

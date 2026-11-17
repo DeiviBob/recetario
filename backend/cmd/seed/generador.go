@@ -122,6 +122,7 @@ func (g *generador) usuarios(n int) []cuenta {
 }
 
 // cantidadDeRecetas sigue una lognormal con media ~20 y cola larga (algunos con cientos).
+// El techo de 600 queda muy por debajo del tope de la app (recetas.RecetasPorUsuarioMax = 5000).
 func (g *generador) cantidadDeRecetas() int {
 	n := int(math.Exp(2.6 + 0.9*g.rng.NormFloat64()))
 	return min(n, 600)

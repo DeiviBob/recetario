@@ -71,6 +71,18 @@ type Repositorio interface {
 	ContarUsadaEn(ctx context.Context, referenciada, viewer, excluirUsuario uuid.UUID, tope int) (visibles, ocultas int, err error)
 	// UsadaEnVisibles son las primeras de ContarUsadaEn que viewer puede ver.
 	UsadaEnVisibles(ctx context.Context, referenciada, viewer, excluirUsuario uuid.UUID, limite int) ([]ResumenRef, error)
+	// ContarVigentesDe cuenta las recetas vigentes del usuario, hasta tope (tope por usuario).
+	ContarVigentesDe(ctx context.Context, usuarioID uuid.UUID, tope int) (int, error)
+	// Borrado de cuenta (ARQUITECTURA §9), en la transacción del contexto:
+	// BloquearDeCuenta bloquea en orden de id sus vigentes y las copias de sus recetas.
+	BloquearDeCuenta(ctx context.Context, usuarioID uuid.UUID) error
+	// AnonimizarPublicas pasa a anonimo sus públicas vigentes y devuelve sus ids.
+	AnonimizarPublicas(ctx context.Context, usuarioID, anonimo uuid.UUID) ([]uuid.UUID, error)
+	// ReasignarBasadaEn cambia basada_en_usuario_id de usuarioID a anonimo en todas las recetas.
+	ReasignarBasadaEn(ctx context.Context, usuarioID, anonimo uuid.UUID) error
+	// EliminarVigentesDe hace soft delete de las recetas vigentes que le quedan al usuario.
+	EliminarVigentesDe(ctx context.Context, usuarioID uuid.UUID, ahora time.Time) error
+
 	// Referenciables busca por nombre (patrón LIKE ya escapado) recetas que usuario
 	// puede referenciar: solo las propias, o también las públicas.
 	Referenciables(ctx context.Context, usuario uuid.UUID, patron string, excluir uuid.UUID, conPublicas bool, limite int) ([]RecetaDe, error)
@@ -98,6 +110,10 @@ type RecetaDe struct {
 // las que no se pueden usar (ajenas, inexistentes o de otra receta).
 type Fotos interface {
 	Asociar(ctx context.Context, usuario, recetaID uuid.UUID, mediaIDs []uuid.UUID) (invalidos []uuid.UUID, err error)
+	// TransferirA pasa a destino la media de esas recetas (borrado de cuenta, R15).
+	TransferirA(ctx context.Context, recetaIDs []uuid.UUID, destino uuid.UUID) error
+	// LiberarDe deja sin receta toda la media que le queda al usuario (borrado de cuenta).
+	LiberarDe(ctx context.Context, usuarioID uuid.UUID) error
 }
 
 // Buscador es la búsqueda en mis recetas (lo implementa busqueda.Servicio, con la
@@ -115,4 +131,7 @@ type Autores interface {
 	// IDPublicoDeNick resuelve el nick de un perfil público (con o sin '@'). ok = false
 	// si no existe, está eliminado, es "anonimo" o el formato no es válido.
 	IDPublicoDeNick(ctx context.Context, nick string) (id uuid.UUID, ok bool, err error)
+	// BloquearVigente bloquea la cuenta en la transacción del contexto (serializa las
+	// altas del usuario y espera a un borrado de cuenta en curso). false = eliminada.
+	BloquearVigente(ctx context.Context, usuarioID uuid.UUID) (bool, error)
 }

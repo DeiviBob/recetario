@@ -8,7 +8,7 @@ import { CLAVE_YO } from "./useYo";
  * query de la sesión: esa se actualiza en el lugar para que los componentes
  * montados (el menú) la sigan viendo. `clear()` los dejaría colgados.
  */
-function cambiarSesion(cliente: QueryClient, usuario: Usuario | null) {
+export function cambiarSesion(cliente: QueryClient, usuario: Usuario | null) {
   cliente.removeQueries({ predicate: (q) => q.queryKey[0] !== CLAVE_YO[0] });
   cliente.setQueryData(CLAVE_YO, usuario);
 }

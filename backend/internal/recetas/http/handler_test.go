@@ -524,3 +524,12 @@ func TestMisRecetasYTags(t *testing.T) {
 		t.Errorf("tags sin sesión: %d", r.status)
 	}
 }
+
+// BloquearVigente: los usuarios de estos tests nunca se eliminan (el borrado de cuenta
+// se prueba con los módulos reales en cmd/server).
+func (a *autores) BloquearVigente(context.Context, uuid.UUID) (bool, error) { return true, nil }
+
+// TransferirA y LiberarDe son del borrado de cuenta (se prueban con media real en cmd/server).
+func (f *fotosFalsas) TransferirA(context.Context, []uuid.UUID, uuid.UUID) error { return nil }
+
+func (f *fotosFalsas) LiberarDe(context.Context, uuid.UUID) error { return nil }

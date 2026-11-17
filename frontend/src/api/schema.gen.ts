@@ -103,6 +103,8 @@ export interface paths {
          *     apuntar a una receta visible para el autor (propia o pública), si no →
          *     `422 referencia_invalida` con `ref`. Si la receta forma un ciclo (R6) se guarda
          *     igual y `avisos` trae `ciclo_referencias`.
+         *     Tope de 5000 recetas vigentes por usuario (privadas y públicas) →
+         *     `422 demasiadas_recetas` en el campo `recetas`.
          */
         post: operations["crearReceta"];
         delete?: never;
@@ -259,6 +261,31 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/usuarios/yo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Elimina la cuenta de la sesión (ARQUITECTURA §9)
+         * @description Pide la contraseña. Con `conservarPublicas: true` las recetas públicas pasan a
+         *     `@anonimo` (R15) con sus fotos; el resto de las recetas, las colecciones y las
+         *     sesiones se borran. El nick no se libera. Todo ocurre en una transacción: si algo
+         *     falla (por ejemplo, otra operación tiene bloqueada una receta) no cambia nada y la
+         *     respuesta es `503 tiempo_agotado`. Límite: 5 intentos por hora por usuario y 30 por
+         *     hora por IP.
+         */
+        delete: operations["eliminarCuenta"];
         options?: never;
         head?: never;
         patch?: never;
@@ -621,6 +648,15 @@ export interface components {
              * @description 8 a 128 caracteres, sin reglas de composición.
              */
             contrasena: string;
+        };
+        EliminarCuenta: {
+            /** Format: password */
+            contrasena: string;
+            /**
+             * @description true = las recetas públicas siguen disponibles como `@anonimo`. Obligatorio:
+             *     si falta → `400` (no se toma como `false`: borraría las públicas).
+             */
+            conservarPublicas: boolean;
         };
         Usuario: {
             /** Format: uuid */
@@ -1063,7 +1099,8 @@ export interface components {
          *     (campo `fotos[i].mediaId`),
          *     `tag_muy_largo`, `demasiados_tags` (campo `tags`), `visibilidad_invalida`,
          *     `limite_invalido`, `referencia_invalida` y `referencia_propia` (campo del texto,
-         *     ej. `pasos[1].texto`, con `ref`), `demasiadas_referencias` (campo `referencias`).
+         *     ej. `pasos[1].texto`, con `ref`), `demasiadas_referencias` (campo `referencias`),
+         *     `demasiadas_recetas` (campo `recetas`: 5000 por usuario).
          *     Códigos de colecciones: `nombre_vacio`, `muy_largo` (campos `nombre`, `descripcion`),
          *     `visibilidad_invalida`, `limite_invalido`, `receta_invalida` (campo `recetaId`),
          *     `posicion_invalida` (campo `posicion`, negativa),
@@ -1114,7 +1151,7 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problema"];
             };
         };
-        /** @description El servicio no está disponible. */
+        /** @description `tiempo_agotado`: la operación no terminó a tiempo (no cambió nada). */
         NoDisponible: {
             headers: {
                 [name: string]: unknown;
@@ -1508,6 +1545,42 @@ export interface operations {
                 };
             };
             401: components["responses"]["NoAutorizado"];
+        };
+    };
+    eliminarCuenta: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EliminarCuenta"];
+            };
+        };
+        responses: {
+            /** @description Cuenta eliminada; la respuesta borra la cookie. */
+            204: {
+                headers: {
+                    "Set-Cookie": components["headers"]["CookieSesion"];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["SolicitudInvalida"];
+            401: components["responses"]["NoAutorizado"];
+            /** @description `contrasena_incorrecta` (la sesión sigue valiendo). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problema"];
+                };
+            };
+            429: components["responses"]["DemasiadosIntentos"];
+            503: components["responses"]["NoDisponible"];
         };
     };
     obtenerPerfil: {

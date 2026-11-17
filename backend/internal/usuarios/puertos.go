@@ -55,6 +55,34 @@ type Repositorio interface {
 	TocarSesion(ctx context.Context, tokenHash []byte, ahora, expira time.Time) error
 	BorrarSesion(ctx context.Context, tokenHash []byte) error
 	BorrarSesionesVencidas(ctx context.Context, usuarioID uuid.UUID, ahora time.Time) error
+
+	// Borrado de cuenta (ARQUITECTURA §9).
+
+	// EnTx corre fn en una transacción (el pgx.Tx viaja en el contexto).
+	EnTx(ctx context.Context, fn func(ctx context.Context) error) error
+	// HashPorID devuelve el hash de una cuenta vigente ("" si no tiene). ErrNoEncontrado si no existe o está eliminada.
+	HashPorID(ctx context.Context, id uuid.UUID) (string, error)
+	// BloquearParaEliminar fija el lock_timeout de la transacción y bloquea la cuenta
+	// (FOR UPDATE). Devuelve su hash; ErrNoEncontrado si ya está eliminada.
+	BloquearParaEliminar(ctx context.Context, id uuid.UUID, plazo time.Duration) (string, error)
+	// MarcarEliminado pone eliminado_en y borra el hash (no puede volver a ingresar).
+	MarcarEliminado(ctx context.Context, id uuid.UUID, ahora time.Time) error
+	// BorrarSesionesDe borra todas las sesiones del usuario.
+	BorrarSesionesDe(ctx context.Context, usuarioID uuid.UUID) error
+	// BloquearVigente bloquea la cuenta (FOR NO KEY UPDATE) si no está eliminada; false si lo está.
+	BloquearVigente(ctx context.Context, id uuid.UUID) (bool, error)
+}
+
+// RecetasDeCuenta es lo que el borrado de cuenta necesita de recetas (lo implementa
+// recetas.Servicio): con conservarPublicas, las públicas vigentes pasan a anonimo con
+// su media (R15); el resto se borra; basadaEn deja de apuntar al usuario.
+type RecetasDeCuenta interface {
+	AnonimizarOEliminarDe(ctx context.Context, usuarioID uuid.UUID, conservarPublicas bool, anonimo uuid.UUID) error
+}
+
+// ColeccionesDeCuenta borra (soft delete) todas las colecciones del usuario (lo implementa colecciones.Servicio).
+type ColeccionesDeCuenta interface {
+	EliminarDe(ctx context.Context, usuarioID uuid.UUID) error
 }
 
 // Hasheador hashea y verifica contraseñas (lo implementa Argon2).

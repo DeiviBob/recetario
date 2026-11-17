@@ -26,6 +26,14 @@ type Credenciales struct {
 	Nick string `json:"nick"`
 }
 
+// EliminarCuenta defines model for EliminarCuenta.
+type EliminarCuenta struct {
+	// ConservarPublicas true = las recetas públicas siguen disponibles como `@anonimo`. Obligatorio:
+	// si falta → `400` (no se toma como `false`: borraría las públicas).
+	ConservarPublicas *bool  `json:"conservarPublicas"`
+	Contrasena        string `json:"contrasena"`
+}
+
 // ErrorCampo defines model for ErrorCampo.
 type ErrorCampo struct {
 	// Campo Example: ingredientes[2].cantidad
@@ -92,6 +100,9 @@ type DemasiadosIntentos = Problema
 // NoAutorizado Error en formato RFC 9457.
 type NoAutorizado = Problema
 
+// NoDisponible Error en formato RFC 9457.
+type NoDisponible = Problema
+
 // NoEncontrado Error en formato RFC 9457.
 type NoEncontrado = Problema
 
@@ -107,6 +118,9 @@ type IngresarJSONRequestBody = Credenciales
 // RegistrarJSONRequestBody defines body for Registrar for application/json ContentType.
 type RegistrarJSONRequestBody = Credenciales
 
+// EliminarCuentaJSONRequestBody defines body for EliminarCuenta for application/json ContentType.
+type EliminarCuentaJSONRequestBody = EliminarCuenta
+
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
 	// Ingresar Inicia sesión
@@ -121,6 +135,9 @@ type ServerInterface interface {
 	// ObtenerYo Usuario de la sesión actual
 	// (GET /auth/yo)
 	ObtenerYo(w http.ResponseWriter, r *http.Request)
+	// EliminarCuenta Elimina la cuenta de la sesión (ARQUITECTURA §9)
+	// (DELETE /usuarios/yo)
+	EliminarCuenta(w http.ResponseWriter, r *http.Request)
 	// ObtenerPerfil Perfil público de un usuario
 	// (GET /usuarios/{nick})
 	ObtenerPerfil(w http.ResponseWriter, r *http.Request, nick Nick)
@@ -151,6 +168,12 @@ func (_ Unimplemented) Salir(w http.ResponseWriter, r *http.Request) {
 // ObtenerYo Usuario de la sesión actual
 // (GET /auth/yo)
 func (_ Unimplemented) ObtenerYo(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// EliminarCuenta Elimina la cuenta de la sesión (ARQUITECTURA §9)
+// (DELETE /usuarios/yo)
+func (_ Unimplemented) EliminarCuenta(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -216,6 +239,20 @@ func (siw *ServerInterfaceWrapper) ObtenerYo(w http.ResponseWriter, r *http.Requ
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ObtenerYo(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// EliminarCuenta operation middleware
+func (siw *ServerInterfaceWrapper) EliminarCuenta(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.EliminarCuenta(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -377,6 +414,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Get(options.BaseURL+"/auth/yo", wrapper.ObtenerYo)
 	})
 	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/usuarios/yo", wrapper.EliminarCuenta)
+	})
+	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/usuarios/{nick}", wrapper.ObtenerPerfil)
 	})
 
@@ -395,6 +435,8 @@ type DemasiadosIntentosApplicationProblemPlusJSONResponse struct {
 }
 
 type NoAutorizadoApplicationProblemPlusJSONResponse Problema
+
+type NoDisponibleApplicationProblemPlusJSONResponse Problema
 
 type NoEncontradoApplicationProblemPlusJSONResponse Problema
 
@@ -644,6 +686,111 @@ func (response ObtenerYo401ApplicationProblemPlusJSONResponse) VisitObtenerYoRes
 	return err
 }
 
+type EliminarCuentaRequestObject struct {
+	Body *EliminarCuentaJSONRequestBody
+}
+
+type EliminarCuentaResponseObject interface {
+	VisitEliminarCuentaResponse(w http.ResponseWriter) error
+}
+
+type EliminarCuenta204ResponseHeaders struct {
+	SetCookie *string
+}
+
+type EliminarCuenta204Response struct {
+	Headers EliminarCuenta204ResponseHeaders
+}
+
+func (response EliminarCuenta204Response) VisitEliminarCuentaResponse(w http.ResponseWriter) error {
+	if response.Headers.SetCookie != nil {
+		w.Header().Set("Set-Cookie", fmt.Sprint(*response.Headers.SetCookie))
+	}
+	w.WriteHeader(204)
+	return nil
+}
+
+type EliminarCuenta400ApplicationProblemPlusJSONResponse struct {
+	SolicitudInvalidaApplicationProblemPlusJSONResponse
+}
+
+func (response EliminarCuenta400ApplicationProblemPlusJSONResponse) VisitEliminarCuentaResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EliminarCuenta401ApplicationProblemPlusJSONResponse struct {
+	NoAutorizadoApplicationProblemPlusJSONResponse
+}
+
+func (response EliminarCuenta401ApplicationProblemPlusJSONResponse) VisitEliminarCuentaResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EliminarCuenta403ApplicationProblemPlusJSONResponse Problema
+
+func (response EliminarCuenta403ApplicationProblemPlusJSONResponse) VisitEliminarCuentaResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EliminarCuenta429ApplicationProblemPlusJSONResponse struct {
+	DemasiadosIntentosApplicationProblemPlusJSONResponse
+}
+
+func (response EliminarCuenta429ApplicationProblemPlusJSONResponse) VisitEliminarCuentaResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EliminarCuenta503ApplicationProblemPlusJSONResponse struct {
+	NoDisponibleApplicationProblemPlusJSONResponse
+}
+
+func (response EliminarCuenta503ApplicationProblemPlusJSONResponse) VisitEliminarCuentaResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ObtenerPerfilRequestObject struct {
 	Nick Nick `json:"nick"`
 }
@@ -696,6 +843,9 @@ type StrictServerInterface interface {
 	// ObtenerYo Usuario de la sesión actual
 	// (GET /auth/yo)
 	ObtenerYo(ctx context.Context, request ObtenerYoRequestObject) (ObtenerYoResponseObject, error)
+	// EliminarCuenta Elimina la cuenta de la sesión (ARQUITECTURA §9)
+	// (DELETE /usuarios/yo)
+	EliminarCuenta(ctx context.Context, request EliminarCuentaRequestObject) (EliminarCuentaResponseObject, error)
 	// ObtenerPerfil Perfil público de un usuario
 	// (GET /usuarios/{nick})
 	ObtenerPerfil(ctx context.Context, request ObtenerPerfilRequestObject) (ObtenerPerfilResponseObject, error)
@@ -843,6 +993,37 @@ func (sh *strictHandler) ObtenerYo(w http.ResponseWriter, r *http.Request) {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ObtenerYoResponseObject); ok {
 		if err := validResponse.VisitObtenerYoResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// EliminarCuenta operation middleware
+func (sh *strictHandler) EliminarCuenta(w http.ResponseWriter, r *http.Request) {
+	var request EliminarCuentaRequestObject
+
+	var body EliminarCuentaJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.EliminarCuenta(ctx, request.(EliminarCuentaRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "EliminarCuenta")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(EliminarCuentaResponseObject); ok {
+		if err := validResponse.VisitEliminarCuentaResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

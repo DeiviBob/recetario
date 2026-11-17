@@ -261,6 +261,18 @@ describe("editor: nueva receta", () => {
     expect(await screen.findByText("Es demasiado largo.")).toBeInTheDocument();
     expect(screen.getByLabelText("Nombre del ingrediente 1")).toHaveAttribute("aria-invalid", "true");
   });
+
+  it("avisa cuando se llegó al tope de recetas", async () => {
+    apiRecetas({
+      "GET /auth/yo": CON_SESION,
+      "POST /recetas": problema(422, "validacion", [{ campo: "recetas", codigo: "demasiadas_recetas" }]),
+    });
+    renderizarApp("/recetas/nueva");
+    const u = userEvent.setup();
+    await u.type(await screen.findByLabelText("Nombre"), "La 5001");
+    await u.click(screen.getByRole("button", { name: "Guardar" }));
+    expect(await screen.findByText(/Llegaste al máximo de 5\.000 recetas/)).toBeInTheDocument();
+  });
 });
 
 describe("editor: tags", () => {

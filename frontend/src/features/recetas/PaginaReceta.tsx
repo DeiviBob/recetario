@@ -2,7 +2,6 @@ import { useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
 
 import type { Receta } from "../../api/cliente";
-import { mostrarNick } from "../../shared/reglas/nick";
 import { cantidadMostrada } from "../../shared/reglas/escalado";
 import { claseBotonSecundario } from "../../shared/ui/estilos";
 import { ListaTags } from "../../shared/ui/Tag";
@@ -19,6 +18,7 @@ import { SelectorPorciones } from "./SelectorPorciones";
 import { TextoConReferencias } from "./TextoConReferencias";
 import { EtiquetaVisibilidad } from "./Visibilidad";
 import { Galeria } from "./Galeria";
+import { EnlaceAutor } from "../../shared/ui/EnlaceAutor";
 
 function Acciones({ receta }: { receta: Receta }) {
   const navegar = useNavigate();
@@ -92,7 +92,7 @@ function Detalle({ receta, esMia }: { receta: Receta; esMia: boolean }) {
           <EtiquetaVisibilidad visibilidad={receta.visibilidad} />
         </div>
         <p className="text-sm text-stone-500">
-          por <Link to={`/@${receta.autor.nick}`} className="hover:text-orange-700">{mostrarNick(receta.autor.nick)}</Link>
+          por <EnlaceAutor nick={receta.autor.nick} />
         </p>
         <ListaTags tags={receta.tags} />
         {esMia && <Acciones receta={receta} />}

@@ -5,6 +5,7 @@ package http
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"math"
 	"net/http"
@@ -75,6 +76,20 @@ func (h *Servidor) Salir(ctx context.Context, _ SalirRequestObject) (SalirRespon
 	return Salir204Response{Headers: Salir204ResponseHeaders{SetCookie: &cookie}}, nil
 }
 
+// EliminarCuenta borra la cuenta de la sesión (ARQUITECTURA §9) y la cookie.
+func (h *Servidor) EliminarCuenta(ctx context.Context, req EliminarCuentaRequestObject) (EliminarCuentaResponseObject, error) {
+	if req.Body == nil || req.Body.ConservarPublicas == nil {
+		return nil, solicitudInvalida()
+	}
+	id, ok := sesion.UsuarioDe(ctx)
+	err := h.servicio.EliminarCuenta(ctx, phttp.IPCliente(ctx), id, ok, req.Body.Contrasena, *req.Body.ConservarPublicas)
+	if err != nil {
+		return nil, problemaDe(err)
+	}
+	cookie := h.cookies.Borrar().String()
+	return EliminarCuenta204Response{Headers: EliminarCuenta204ResponseHeaders{SetCookie: &cookie}}, nil
+}
+
 // ObtenerYo devuelve el usuario de la sesión.
 func (h *Servidor) ObtenerYo(ctx context.Context, _ ObtenerYoRequestObject) (ObtenerYoResponseObject, error) {
 	id, ok := sesion.UsuarioDe(ctx)
@@ -115,6 +130,12 @@ func problemaDe(err error) error {
 		}
 		return p
 	}
+	var noSePudo *usuarios.NoSePudoEliminar
+	if errors.As(err, &noSePudo) {
+		// Envuelve al Problema para que el log del 503 tenga la causa (EscribirError).
+		p := phttp.NuevoProblema(http.StatusServiceUnavailable, phttp.CodigoTiempoAgotado, "No se pudo eliminar la cuenta. Probá de nuevo")
+		return fmt.Errorf("%w: %w", p, err)
+	}
 	var limite *usuarios.LimiteExcedido
 	if errors.As(err, &limite) {
 		p := phttp.NuevoProblema(http.StatusTooManyRequests, usuarios.Codigo(err), "Demasiados intentos. Probá de nuevo en un rato")
@@ -127,6 +148,8 @@ func problemaDe(err error) error {
 		return phttp.NuevoProblema(http.StatusConflict, usuarios.Codigo(err), "Ese nick ya está en uso")
 	case errors.Is(err, usuarios.ErrCredencialesInvalidas):
 		return phttp.NuevoProblema(http.StatusUnauthorized, usuarios.Codigo(err), "Nick o contraseña incorrectos")
+	case errors.Is(err, usuarios.ErrContrasenaIncorrecta):
+		return phttp.NuevoProblema(http.StatusForbidden, usuarios.Codigo(err), "La contraseña no es correcta")
 	case errors.Is(err, usuarios.ErrPerfilNoEncontrado):
 		return phttp.NuevoProblema(http.StatusNotFound, phttp.CodigoNoEncontrado, "No encontrado")
 	case errors.Is(err, usuarios.ErrNoAutenticado):

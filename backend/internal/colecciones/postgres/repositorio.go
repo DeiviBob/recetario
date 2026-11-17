@@ -78,9 +78,20 @@ func (r *Repositorio) EnTx(ctx context.Context, fn func(ctx context.Context) err
 }
 
 // BloquearUsuario implementa colecciones.Repositorio.
-func (r *Repositorio) BloquearUsuario(ctx context.Context, usuarioID uuid.UUID) error {
-	if err := r.q(ctx).BloquearUsuario(ctx, usuarioID); err != nil {
-		return fmt.Errorf("bloquear usuario: %w", err)
+func (r *Repositorio) BloquearUsuario(ctx context.Context, usuarioID uuid.UUID) (bool, error) {
+	filas, err := r.q(ctx).BloquearUsuario(ctx, usuarioID)
+	if err != nil {
+		return false, fmt.Errorf("bloquear usuario: %w", err)
+	}
+	return len(filas) > 0, nil
+}
+
+// EliminarDeUsuario implementa colecciones.Repositorio.
+func (r *Repositorio) EliminarDeUsuario(ctx context.Context, usuarioID uuid.UUID, ahora time.Time) error {
+	if err := r.q(ctx).EliminarColeccionesDe(ctx, EliminarColeccionesDeParams{
+		UsuarioID: usuarioID, EliminadoEn: ahora,
+	}); err != nil {
+		return fmt.Errorf("eliminar colecciones: %w", err)
 	}
 	return nil
 }

@@ -39,9 +39,11 @@ Go API ── usuarios ─ recetas ─ colecciones ─ busqueda ─ media
 | `media` | subida, redimensionado, entrega con control de visibilidad | `Asociar(ctx, mediaIds, recetaId)` |
 
 Borrado de cuenta (§9) es un caso de uso de `usuarios` que llama a
-`recetas.AnonimizarOEliminarDe(usuarioId, conservarPublicas)` y a
-`colecciones.EliminarDe(usuarioId)` dentro de **una transacción** (el
-`pgx.Tx` viaja en el contexto vía `plataforma/db`).
+`recetas.AnonimizarOEliminarDe(usuarioId, conservarPublicas, anonimo)` (que a su vez mueve o
+libera la media por su puerto `Fotos`) y a `colecciones.EliminarDe(usuarioId)` dentro de
+**una transacción** (el `pgx.Tx` viaja en el contexto vía `plataforma/db`). usuarios los
+recibe con `UsarBorrado`, igual que los contadores del perfil. recetas usa
+`usuarios.BloquearVigente` al crear (tope por usuario y carrera con el borrado).
 
 El perfil público (Fase 6) se reparte por módulo: `GET /usuarios/{nick}` (usuarios, con los
 contadores de recetas y colecciones vía el puerto `usuarios.ContadorPublicas`),
@@ -145,7 +147,9 @@ media (
   creado_en timestamptz,
   asociado_en timestamptz NULL                 -- último cambio de receta_id (para las 24 h de la limpieza)
 )
--- índices: (receta_id) WHERE receta_id IS NOT NULL; (coalesce(asociado_en, creado_en)) WHERE receta_id IS NULL
+-- índices: (receta_id) WHERE receta_id IS NOT NULL; (coalesce(asociado_en, creado_en)) WHERE receta_id IS NULL;
+--   (usuario_id) media_usuario (00011): liberar toda la media de una cuenta borrada
+-- recetas también: (basada_en_usuario_id) WHERE basada_en_usuario_id IS NOT NULL (00011, R15 al borrar una cuenta)
 ```
 
 `unir_palabras(text[])` = `array_to_string(a, ' ')` declarada `IMMUTABLE`:
@@ -188,12 +192,15 @@ evita joins y escrituras de N filas por guardado. Lo que se necesita buscar
   → `403 origen_no_permitido`. Sin `Origin` se deja pasar (los navegadores
   siempre lo mandan en estos métodos; clientes que no son navegador no).
   Si hay cuerpo, tiene que ser `application/json` (o multipart en `/media`)
-  → si no, `415 tipo_contenido_no_soportado`. Sin cuerpo (salida, DELETE)
-  alcanza con Origin + SameSite. `ORIGENES_PERMITIDOS` es obligatoria en prod;
+  → si no, `415 tipo_contenido_no_soportado`. Sin cuerpo (salida, la mayoría de
+  los DELETE) alcanza con Origin + SameSite; `DELETE /usuarios/yo` lleva cuerpo JSON
+  (contraseña) y pasa por el mismo chequeo de tipo. `ORIGENES_PERMITIDOS` es obligatoria en prod;
   en dev vale `http://localhost:5173`.
 - **Rate limit** (en memoria, ventana fija, interfaz `Limitador` para pasar a
   Redis si hay varias instancias). Se cuentan todos los intentos:
   - registro: 5/hora por IP (después de validar el formato: un error de tipeo no gasta intentos);
+  - borrar la cuenta (`DELETE /usuarios/yo`, pide la contraseña): 5/hora por usuario y 30/hora
+    por IP, antes del argon2. Con una cookie robada serviría para probar contraseñas;
   - ingreso: 30/min por IP, 10/min por (nick + IP) y 100/hora por nick solo.
     El de IP es más alto que el de nick + IP para que cada uno corte por su lado:
     varias personas detrás de la misma IP (NAT, oficina) pueden ingresar, y
@@ -219,7 +226,11 @@ evita joins y escrituras de N filas por guardado. Lo que se necesita buscar
 
 **Pipeline de guardado** (crear y editar, todo en el servicio):
 
-1. Autorización: crear → cualquier usuario; editar → solo dueño (R12).
+1. Autorización: crear → cualquier usuario con la cuenta vigente, hasta **5000 recetas
+   vigentes** (privadas y públicas; `422 demasiadas_recetas` en `recetas`, §13.30). El alta
+   bloquea la fila del usuario (`FOR NO KEY UPDATE`, vía `usuarios.BloquearVigente`) para
+   que dos altas a la vez no pasen el tope y para esperar a un borrado de cuenta en curso;
+   editar → solo dueño (R12).
 2. Normalizar: tags (§3 del spec), cantidades (`"½"`, `"1/2"`, `"1,5"` → número;
    lo hace el front, el back valida R2), recortar espacios, reasignar `orden` 0..n-1.
 3. Validar R1, R2, R5, R9 (máx 10 fotos), R10 (máx 20 tags, 30 caracteres).
@@ -480,21 +491,48 @@ mismas condiciones por campo.
 
 Flujo en la UI: Cuenta → "Eliminar mi cuenta" → pregunta
 **"¿Querés que tus recetas públicas sigan disponibles? Aparecerán como @anonimo"**
-(Sí / No) → pide contraseña → confirmar.
+(Sí / No) → pide contraseña → confirmar → `/cuenta/eliminada` (pública).
 
-`DELETE /usuarios/yo` con `{ contrasena, conservarPublicas }`. En **una transacción**:
+`DELETE /usuarios/yo` con `{ contrasena, conservarPublicas }` (los dos obligatorios: si falta
+`conservarPublicas` → `400`, no se toma como `false`).
 
-1. Verificar contraseña.
-2. Si `conservarPublicas`: recetas públicas vigentes del usuario → `usuario_id = ANONIMO`;
-   su media → `usuario_id = ANONIMO`; en todas las recetas,
-   `basada_en_usuario_id = usuario → ANONIMO` (R15).
-3. Soft delete del resto de sus recetas (privadas, o todas si no conserva).
-4. Soft delete de todas sus colecciones.
-5. Usuario: `eliminado_en = now()`, `password_hash = NULL`.
-6. Borrar todas sus sesiones. Limpiar cookie.
+**Antes de la transacción**: sesión (401), límite (§4, 429) y contraseña con argon2
+(`403 contrasena_incorrecta`: la sesión sigue valiendo). argon2 no corre con filas bloqueadas.
 
-Reglas de visualización: cualquier autor eliminado se muestra como `@anonimo`.
-El nick de un usuario eliminado **nunca se libera** (evita suplantaciones).
+**En una transacción** (`lock_timeout` 3 s), con un orden de bloqueo fijo: usuario → recetas
+(por id) → media → colecciones → usuario → sesiones.
+
+1. `SELECT … FROM usuarios … FOR UPDATE` (y que el hash siga siendo el verificado). `FOR UPDATE`
+   choca también con el `KEY SHARE` de las FK: un alta en curso de receta, colección, media o
+   sesión termina antes o espera. Si la cuenta ya no está → 401.
+2. Recetas: bloquear en orden de id sus vigentes y las copias de sus recetas (dos borrados con
+   copias cruzadas no se trancan). Si `conservarPublicas`: públicas vigentes → `usuario_id =
+   ANONIMO`, **sin** tocar `actualizada_en` ni `version` (no suben en la búsqueda); su media →
+   `usuario_id = ANONIMO`. Siempre: `basada_en_usuario_id = usuario → ANONIMO` en todas las
+   recetas (R15; también con "No", para que ninguna respuesta muestre el id eliminado).
+3. Soft delete del resto de sus recetas (privadas, o todas si no conserva). `receta_referencias`
+   no se toca: las borradas se filtran y se ven como "no disponible".
+4. Media que le queda (de recetas borradas ahora o antes) → sin receta (`asociado_en = now()`):
+   no se sirve más y la limpieza (§8) la borra a las 24 h.
+5. Soft delete de todas sus colecciones.
+6. Usuario: `eliminado_en = now()`, `password_hash = NULL`. Borrar todas sus sesiones.
+
+Respuesta `204` + cookie borrada. **Si algo falla adentro** (un bloqueo que no se libera en 3 s,
+error de la base) → rollback completo y `503 tiempo_agotado`: la cuenta queda intacta y se
+puede reintentar.
+
+Concurrencia: un guardado o cambio de visibilidad bloquea una sola receta y después su media;
+no pide nada que el borrado tenga antes, así que no hay deadlock. Si gana el guardado, el borrado
+ve lo guardado (una que se acaba de publicar se conserva con "Sí"); si gana el borrado, el
+guardado no encuentra la receta (404) o ya no es suya (403). Un alta de receta o colección espera
+al borrado y responde 401. Una foto subida en ese instante queda huérfana (limpieza a las 24 h).
+
+**Tiempo**: 5000 recetas (el tope) en ~130 ms en el test y ~330 ms sobre la base de carga de 2M
+(anonimizar 2500 públicas es lo más caro: escribe los GIN). El usuario real con más recetas de la
+carga (503): ~50 ms.
+
+Reglas de visualización: cualquier autor eliminado se muestra como `@anonimo` (texto, sin enlace:
+`/@anonimo` es 404). El nick de un usuario eliminado **nunca se libera** (evita suplantaciones).
 Decisión confirmada.
 
 ## 10. API (resumen; el detalle vive en `api/openapi.yaml`)
@@ -506,7 +544,7 @@ Prefijo `/api/v1`. Autenticación por cookie salvo donde se indica "público".
 | `POST /auth/registro` · `POST /auth/ingreso` · `POST /auth/salida` · `GET /auth/yo` | Sesión |
 | `GET /usuarios/{nick}` (público) | Perfil: nick, cantidad de recetas y colecciones públicas |
 | `GET /usuarios/{nick}/recetas` · `/colecciones` (público) | Lo público de esa persona (cursor) |
-| `DELETE /usuarios/yo` | Borrado de cuenta (§9) |
+| `DELETE /usuarios/yo` | Borrado de cuenta (§9; contraseña, 5/hora por usuario) |
 | `GET /mis/recetas?q=&tag=&cursor=` | Mis recetas (con `q`/`tag`, búsqueda §6) |
 | `GET /mis/tags?prefijo=` | Sugerencias de tags |
 | `POST /recetas` · `GET/PUT/DELETE /recetas/{id}` | CRUD (`GET` acepta `?porciones=N`; `GET` público si la receta es pública) |
@@ -557,7 +595,8 @@ Rutas:
 | `/tags/:tag` | Recetas con ese tag: "Tuyas" (con sesión) y "Públicas" (de otras personas) |
 | `/colecciones`, `/colecciones/:id` | Mis colecciones (con sesión) / detalle (público si la colección es pública) |
 | `/@nick` | Perfil público (pestañas Recetas / Colecciones, `?tab=`). Se declara como `:arroba`: React Router no admite `@:nick` (el parámetro ocupa todo el segmento) y la página exige el `@` |
-| `/cuenta` | Cerrar sesión, eliminar cuenta |
+| `/cuenta` | Cerrar sesión, eliminar cuenta (pregunta Sí/No → contraseña → confirmación). El menú enlaza "Cuenta" |
+| `/cuenta/eliminada` | Pública: a donde lleva eliminar la cuenta (primero navega y después descarta la sesión) |
 
 Colecciones:
 - "Agregar a colección" en el detalle de una receta (propia o pública ajena; sin sesión, enlace
@@ -664,6 +703,14 @@ Editor:
     la lista entera: funciona con la colección paginada. Decisión confirmada en la Fase 6.
 29. **El id de una receta no disponible solo lo recibe el dueño de la colección** (para quitarla).
     Otra persona recibe `{disponible: false}` sin nada más.
+30. **Tope de 5000 recetas vigentes por usuario** (privadas y públicas; las borradas no cuentan):
+    `422 demasiadas_recetas` en el campo `recetas`. El spec no fija uno; acota lo que bloquea y
+    escribe el borrado de cuenta (< 4 s como criterio). `make seed` genera hasta 600. Decisión
+    confirmada en la Fase 7.
+31. **Borrar la cuenta falla entero o no falla**: cualquier error dentro de la transacción
+    (incluido `lock_timeout`) → rollback y `503 tiempo_agotado`. Decisión confirmada en la Fase 7.
+32. **R15 siempre**: `basada_en_usuario_id` pasa a `@anonimo` con "Sí" y con "No" (§9 decía solo
+    con "Sí"). Decisión confirmada en la Fase 7.
 
 ## 14. Pendientes / a decidir más adelante
 
@@ -734,7 +781,8 @@ Editor:
   - `asociado_en` (no estaba en §3): sin él, una foto quitada de una receta vieja se borraría en
     la próxima pasada de la limpieza (su `creado_en` es viejo). Las 24 h cuentan desde que quedó sin receta.
   - La media de recetas borradas (soft delete) no se limpia: queda asociada y da 404 (la receta
-    no se ve). Liberarla perdería la foto si un día se restaura; revisar en la Fase 7 (borrado de cuenta).
+    no se ve). Liberarla perdería la foto si un día se restaura. En la Fase 7: al borrar la
+    **cuenta** sí se libera (no hay restauración); un borrado de receta suelto sigue igual.
   - imaging solo lee la orientación EXIF de JPEG: un PNG/WebP con orientación (raro) se muestra como viene.
   - No se redimensiona en el navegador antes de subir (ahorraría datos móviles): para después.
   - Un `tamano` desconocido en `GET /media/{id}/{tamano}` da 404 (el código generado no valida el enum).
@@ -762,6 +810,7 @@ Editor:
     00010 crea `recetas_usuario_publica` (parcial) y lo borra (la 00003 no se edita).
   - El perfil se reparte entre módulos (§2) en lugar de vivir todo en usuarios.
   - Perfil de `@anonimo`: `404` por ahora (sus recetas llegan en la Fase 7; decidir ahí si se muestra).
+    Decidido en la Fase 7: sigue `404`.
   - Una colección pública muestra a otras personas las no disponibles como "no disponible" (sin id),
     no las esconde (como dice §7). `cantidadRecetas` las cuenta (es lo que ocupa el tope).
   - Pasar una colección a privada no pide confirmación (nadie depende de ella como con R7).
@@ -771,4 +820,24 @@ Editor:
     bitmap + Sort de esas filas en algunas páginas: más barato que el recorrido ordenado (< 0,2 ms).
   - `make seed` genera colecciones con su propio generador aleatorio (derivado de la semilla): las
     recetas de `make carga` siguen siendo las mismas que en la Fase 5.
-  - Las colecciones de un usuario eliminado se borran en la Fase 7 (§9 paso 4).
+  - Las colecciones de un usuario eliminado se borran en la Fase 7 (§9 paso 5).
+- **Fase 7 — decisiones tomadas sobre dudas del doc** (revisar si algo cambia):
+  - La contraseña se verifica **antes** de la transacción (§9 la ponía adentro): argon2 tarda y usa
+    64 MiB; adentro se vuelve a verificar la cuenta con `FOR UPDATE`.
+  - Contraseña incorrecta → `403 contrasena_incorrecta` y no 401: el front lee 401 como "tu sesión
+    venció", y la sesión sigue valiendo.
+  - La media la mueve o libera recetas por su puerto `Fotos` (§2 no la mencionaba).
+  - Media de la cuenta borrada: se libera y la limpieza la borra a las 24 h (§14 Fase 4). **Para la
+    Fase 8**: las copias comparten claves de archivo con la original; la limpieza tendrá que
+    verificar que ninguna otra fila use la clave antes de borrar el archivo.
+  - Perfil de `@anonimo`: `404`. Junta recetas de muchas cuentas sin relación entre sí; la búsqueda
+    ya las encuentra. El front muestra `@anonimo` sin enlace (`shared/ui/EnlaceAutor.tsx`).
+  - Altas en carrera con el borrado: recetas bloquea la cuenta al crear (`BloquearVigente`, que
+    también serializa el tope de 5000) y colecciones filtra `eliminado_en` en su bloqueo; las dos
+    responden 401 si la cuenta se eliminó mientras esperaban. Antes podían dejar filas huérfanas.
+  - `conservarPublicas` es `*bool` en Go (`x-go-type`): el strict server no valida `required` y un
+    `false` por omisión borraría las públicas.
+  - Después de borrar, la app va a `/cuenta/eliminada` (pública) y no a `/ingresar`: navegar a una
+    ruta de invitados con la sesión todavía cargada rebotaba, y descartar la sesión antes hacía que
+    `/cuenta` (protegida) redirigiera primero.
+  - La base de carga estaba en la migración 00009: se le aplicaron 00010 y 00011 para medir.

@@ -28,6 +28,9 @@ function MenuUsuario() {
       <Link to={`/@${yo.data.nick}`} className="font-medium hover:text-orange-700" data-testid="nick-actual">
         {mostrarNick(yo.data.nick)}
       </Link>
+      <Link to="/cuenta" className="text-stone-700 hover:text-orange-700">
+        Cuenta
+      </Link>
       <button
         type="button"
         disabled={salir.isPending}

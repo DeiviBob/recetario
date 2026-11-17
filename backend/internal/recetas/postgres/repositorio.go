@@ -446,3 +446,50 @@ func (r *Repositorio) Referenciables(ctx context.Context, usuario uuid.UUID, pat
 	}
 	return out, nil
 }
+
+// ContarVigentesDe implementa recetas.Repositorio.
+func (r *Repositorio) ContarVigentesDe(ctx context.Context, usuarioID uuid.UUID, tope int) (int, error) {
+	n, err := r.q(ctx).ContarVigentesDeUsuario(ctx, ContarVigentesDeUsuarioParams{
+		UsuarioID: usuarioID, Tope: int32(tope), //nolint:gosec // constante del servicio
+	})
+	if err != nil {
+		return 0, fmt.Errorf("contar recetas: %w", err)
+	}
+	return int(n), nil
+}
+
+// BloquearDeCuenta implementa recetas.Repositorio.
+func (r *Repositorio) BloquearDeCuenta(ctx context.Context, usuarioID uuid.UUID) error {
+	if err := r.q(ctx).BloquearRecetasDeCuenta(ctx, usuarioID); err != nil {
+		return fmt.Errorf("bloquear recetas: %w", err)
+	}
+	return nil
+}
+
+// AnonimizarPublicas implementa recetas.Repositorio.
+func (r *Repositorio) AnonimizarPublicas(ctx context.Context, usuarioID, anonimo uuid.UUID) ([]uuid.UUID, error) {
+	ids, err := r.q(ctx).AnonimizarPublicas(ctx, AnonimizarPublicasParams{Anonimo: anonimo, UsuarioID: usuarioID})
+	if err != nil {
+		return nil, fmt.Errorf("anonimizar públicas: %w", err)
+	}
+	return ids, nil
+}
+
+// ReasignarBasadaEn implementa recetas.Repositorio.
+func (r *Repositorio) ReasignarBasadaEn(ctx context.Context, usuarioID, anonimo uuid.UUID) error {
+	if err := r.q(ctx).ReasignarBasadaEn(ctx, ReasignarBasadaEnParams{
+		Anonimo:   uuid.NullUUID{UUID: anonimo, Valid: true},
+		UsuarioID: uuid.NullUUID{UUID: usuarioID, Valid: true},
+	}); err != nil {
+		return fmt.Errorf("reasignar basada en: %w", err)
+	}
+	return nil
+}
+
+// EliminarVigentesDe implementa recetas.Repositorio.
+func (r *Repositorio) EliminarVigentesDe(ctx context.Context, usuarioID uuid.UUID, ahora time.Time) error {
+	if err := r.q(ctx).EliminarVigentesDeUsuario(ctx, EliminarVigentesDeUsuarioParams{EliminadoEn: ahora, UsuarioID: usuarioID}); err != nil {
+		return fmt.Errorf("eliminar recetas del usuario: %w", err)
+	}
+	return nil
+}

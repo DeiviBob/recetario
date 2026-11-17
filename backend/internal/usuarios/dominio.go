@@ -34,6 +34,10 @@ const (
 // NickAnonimo es como se muestra cualquier autor eliminado (ARQUITECTURA §9).
 const NickAnonimo Nick = "anonimo"
 
+// IDAnonimo es la fila fija del autor anónimo (migración 00001): las recetas públicas
+// que se conservan al borrar una cuenta pasan a ser suyas (R15).
+var IDAnonimo = uuid.MustParse("00000000-0000-7000-8000-000000000000")
+
 // NicksReservados no se pueden registrar. "yo" queda aunque sea más corto que
 // el mínimo, por si el mínimo cambia (protege la ruta /usuarios/yo).
 var NicksReservados = map[Nick]bool{
@@ -65,6 +69,7 @@ var (
 	ErrCredencialesInvalidas = nuevoError("credenciales_invalidas")
 	ErrNoAutenticado         = nuevoError("no_autenticado")
 	ErrDemasiadosIntentos    = nuevoError("demasiados_intentos")
+	ErrContrasenaIncorrecta  = nuevoError("contrasena_incorrecta")
 )
 
 // Codigo devuelve el código estable de un error de dominio, o "" si no lo es.

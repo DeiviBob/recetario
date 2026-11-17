@@ -26,8 +26,11 @@ type ConReceta struct {
 type Repositorio interface {
 	// EnTx corre fn en una transacción (el pgx.Tx viaja en el contexto).
 	EnTx(ctx context.Context, fn func(ctx context.Context) error) error
-	// BloquearUsuario serializa las altas de un usuario (tope de colecciones), en la transacción.
-	BloquearUsuario(ctx context.Context, usuarioID uuid.UUID) error
+	// BloquearUsuario serializa las altas de un usuario (tope de colecciones), en la
+	// transacción. false si la cuenta está eliminada (o se eliminó mientras esperaba).
+	BloquearUsuario(ctx context.Context, usuarioID uuid.UUID) (bool, error)
+	// EliminarDeUsuario hace soft delete de todas las colecciones del usuario (borrado de cuenta).
+	EliminarDeUsuario(ctx context.Context, usuarioID uuid.UUID, ahora time.Time) error
 	ContarDeUsuario(ctx context.Context, usuarioID uuid.UUID) (int, error)
 	// Crear guarda una colección nueva: privada, vacía y con version 1.
 	Crear(ctx context.Context, id, usuarioID uuid.UUID, d Datos, ahora time.Time) error

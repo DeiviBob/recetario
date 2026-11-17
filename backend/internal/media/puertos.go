@@ -52,6 +52,10 @@ type Repositorio interface {
 	Huerfanas(ctx context.Context, limite time.Time, max int) ([]Media, error)
 	// Borrar borra la fila solo si sigue sin receta; dice si la borró.
 	Borrar(ctx context.Context, id uuid.UUID) (bool, error)
+	// Transferir pasa a destino la media de esas recetas (borrado de cuenta, R15).
+	Transferir(ctx context.Context, recetaIDs []uuid.UUID, destino uuid.UUID) error
+	// LiberarDe deja sin receta toda la media del usuario (la limpieza la borra a las 24 h).
+	LiberarDe(ctx context.Context, usuarioID uuid.UUID, ahora time.Time) error
 }
 
 // Recetas es lo que media necesita del módulo recetas (lo implementa recetas.Servicio):

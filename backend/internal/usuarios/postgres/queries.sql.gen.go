@@ -65,12 +65,51 @@ func (q *Queries) AutoresPorIDs(ctx context.Context, ids []uuid.UUID) ([]Autores
 	return items, nil
 }
 
+const bloquearParaEliminar = `-- name: BloquearParaEliminar :one
+SELECT password_hash
+FROM usuarios
+WHERE id = $1 AND eliminado_en IS NULL
+FOR UPDATE
+`
+
+// Primer bloqueo del borrado. FOR UPDATE (y no NO KEY UPDATE) choca también con el
+// KEY SHARE de las FK: un INSERT en curso que apunta al usuario termina antes o espera.
+func (q *Queries) BloquearParaEliminar(ctx context.Context, id uuid.UUID) (pgtype.Text, error) {
+	row := q.db.QueryRow(ctx, bloquearParaEliminar, id)
+	var password_hash pgtype.Text
+	err := row.Scan(&password_hash)
+	return password_hash, err
+}
+
+const bloquearVigente = `-- name: BloquearVigente :one
+SELECT id FROM usuarios WHERE id = $1 AND eliminado_en IS NULL FOR NO KEY UPDATE
+`
+
+// Para las altas de recetas (tope por usuario y carrera con el borrado): serializa las
+// altas del usuario y espera a un borrado en curso; después de esperarlo no encuentra fila.
+func (q *Queries) BloquearVigente(ctx context.Context, id uuid.UUID) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, bloquearVigente, id)
+	var id_2 uuid.UUID
+	err := row.Scan(&id_2)
+	return id_2, err
+}
+
 const borrarSesion = `-- name: BorrarSesion :exec
 DELETE FROM sesiones WHERE token_hash = $1
 `
 
 func (q *Queries) BorrarSesion(ctx context.Context, tokenHash []byte) error {
 	_, err := q.db.Exec(ctx, borrarSesion, tokenHash)
+	return err
+}
+
+const borrarSesionesDe = `-- name: BorrarSesionesDe :exec
+DELETE FROM sesiones WHERE usuario_id = $1
+`
+
+// Usa el índice (usuario_id).
+func (q *Queries) BorrarSesionesDe(ctx context.Context, usuarioID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, borrarSesionesDe, usuarioID)
 	return err
 }
 
@@ -133,6 +172,46 @@ func (q *Queries) CrearUsuario(ctx context.Context, arg CrearUsuarioParams) erro
 		arg.PasswordHash,
 		arg.CreadoEn,
 	)
+	return err
+}
+
+const fijarPlazoBloqueo = `-- name: FijarPlazoBloqueo :exec
+SELECT set_config('lock_timeout', $1::text, true)
+`
+
+// Plazo para esperar bloqueos en la transacción del borrado (SET LOCAL lock_timeout).
+func (q *Queries) FijarPlazoBloqueo(ctx context.Context, plazo string) error {
+	_, err := q.db.Exec(ctx, fijarPlazoBloqueo, plazo)
+	return err
+}
+
+const hashPorID = `-- name: HashPorID :one
+SELECT password_hash
+FROM usuarios
+WHERE id = $1 AND eliminado_en IS NULL
+`
+
+// Borrado de cuenta (ARQUITECTURA §9): el hash para verificar la contraseña antes de
+// abrir la transacción (argon2 no corre con bloqueos tomados).
+func (q *Queries) HashPorID(ctx context.Context, id uuid.UUID) (pgtype.Text, error) {
+	row := q.db.QueryRow(ctx, hashPorID, id)
+	var password_hash pgtype.Text
+	err := row.Scan(&password_hash)
+	return password_hash, err
+}
+
+const marcarEliminado = `-- name: MarcarEliminado :exec
+UPDATE usuarios SET eliminado_en = $1, password_hash = NULL
+WHERE id = $2
+`
+
+type MarcarEliminadoParams struct {
+	Ahora pgtype.Timestamptz
+	ID    uuid.UUID
+}
+
+func (q *Queries) MarcarEliminado(ctx context.Context, arg MarcarEliminadoParams) error {
+	_, err := q.db.Exec(ctx, marcarEliminado, arg.Ahora, arg.ID)
 	return err
 }
 

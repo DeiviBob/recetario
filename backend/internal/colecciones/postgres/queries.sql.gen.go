@@ -84,17 +84,33 @@ func (q *Queries) BloquearColeccion(ctx context.Context, id uuid.UUID) (Bloquear
 	return i, err
 }
 
-const bloquearUsuario = `-- name: BloquearUsuario :exec
+const bloquearUsuario = `-- name: BloquearUsuario :many
 
-SELECT 1 FROM usuarios WHERE id = $1 FOR NO KEY UPDATE
+SELECT id FROM usuarios WHERE id = $1 AND eliminado_en IS NULL FOR NO KEY UPDATE
 `
 
 // Colecciones (ARQUITECTURA §7, Fase 6). Toda lectura filtra eliminado_en IS NULL.
 // Serializa las altas de colecciones de un usuario (tope de 100). FOR NO KEY UPDATE no
-// choca con el FOR KEY SHARE que toman las FK de recetas o sesiones al insertar.
-func (q *Queries) BloquearUsuario(ctx context.Context, usuarioID uuid.UUID) error {
-	_, err := q.db.Exec(ctx, bloquearUsuario, usuarioID)
-	return err
+// choca con el FOR KEY SHARE que toman las FK de recetas o sesiones al insertar. Si hay
+// un borrado de cuenta en curso, espera y después no encuentra fila (cuenta eliminada).
+func (q *Queries) BloquearUsuario(ctx context.Context, usuarioID uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, bloquearUsuario, usuarioID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const borrarItem = `-- name: BorrarItem :one
@@ -234,6 +250,22 @@ func (q *Queries) EliminarColeccion(ctx context.Context, arg EliminarColeccionPa
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const eliminarColeccionesDe = `-- name: EliminarColeccionesDe :exec
+UPDATE colecciones SET eliminado_en = $1::timestamptz
+WHERE usuario_id = $2 AND eliminado_en IS NULL
+`
+
+type EliminarColeccionesDeParams struct {
+	EliminadoEn time.Time
+	UsuarioID   uuid.UUID
+}
+
+// Borrado de cuenta (ARQUITECTURA §9): todas sus colecciones (≤ 100, colecciones_usuario_actualizada).
+func (q *Queries) EliminarColeccionesDe(ctx context.Context, arg EliminarColeccionesDeParams) error {
+	_, err := q.db.Exec(ctx, eliminarColeccionesDe, arg.EliminadoEn, arg.UsuarioID)
+	return err
 }
 
 const insertarItem = `-- name: InsertarItem :exec

@@ -101,6 +101,25 @@ func (r *Repositorio) Desasociar(ctx context.Context, recetaID uuid.UUID, conser
 	return nil
 }
 
+// Transferir implementa media.Repositorio.
+func (r *Repositorio) Transferir(ctx context.Context, recetaIDs []uuid.UUID, destino uuid.UUID) error {
+	if len(recetaIDs) == 0 {
+		return nil
+	}
+	if err := r.q(ctx).TransferirMedia(ctx, TransferirMediaParams{Destino: destino, RecetaIds: recetaIDs}); err != nil {
+		return fmt.Errorf("transferir media: %w", err)
+	}
+	return nil
+}
+
+// LiberarDe implementa media.Repositorio.
+func (r *Repositorio) LiberarDe(ctx context.Context, usuarioID uuid.UUID, ahora time.Time) error {
+	if err := r.q(ctx).LiberarMediaDe(ctx, LiberarMediaDeParams{Ahora: ahora, UsuarioID: usuarioID}); err != nil {
+		return fmt.Errorf("liberar media: %w", err)
+	}
+	return nil
+}
+
 // Huerfanas implementa media.Repositorio.
 func (r *Repositorio) Huerfanas(ctx context.Context, limite time.Time, maximo int) ([]media.Media, error) {
 	filas, err := r.q(ctx).MediaHuerfanas(ctx, MediaHuerfanasParams{

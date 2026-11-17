@@ -54,3 +54,35 @@ DELETE FROM sesiones
 WHERE usuario_id = sqlc.arg(usuario_id)
   AND (expira_en <= sqlc.arg(ahora)
        OR creada_en <= sqlc.arg(ahora)::timestamptz - interval '365 days');
+
+-- Borrado de cuenta (ARQUITECTURA §9): el hash para verificar la contraseña antes de
+-- abrir la transacción (argon2 no corre con bloqueos tomados).
+-- name: HashPorID :one
+SELECT password_hash
+FROM usuarios
+WHERE id = $1 AND eliminado_en IS NULL;
+
+-- Plazo para esperar bloqueos en la transacción del borrado (SET LOCAL lock_timeout).
+-- name: FijarPlazoBloqueo :exec
+SELECT set_config('lock_timeout', sqlc.arg(plazo)::text, true);
+
+-- Primer bloqueo del borrado. FOR UPDATE (y no NO KEY UPDATE) choca también con el
+-- KEY SHARE de las FK: un INSERT en curso que apunta al usuario termina antes o espera.
+-- name: BloquearParaEliminar :one
+SELECT password_hash
+FROM usuarios
+WHERE id = $1 AND eliminado_en IS NULL
+FOR UPDATE;
+
+-- name: MarcarEliminado :exec
+UPDATE usuarios SET eliminado_en = sqlc.arg(ahora), password_hash = NULL
+WHERE id = sqlc.arg(id);
+
+-- Usa el índice (usuario_id).
+-- name: BorrarSesionesDe :exec
+DELETE FROM sesiones WHERE usuario_id = $1;
+
+-- Para las altas de recetas (tope por usuario y carrera con el borrado): serializa las
+-- altas del usuario y espera a un borrado en curso; después de esperarlo no encuentra fila.
+-- name: BloquearVigente :one
+SELECT id FROM usuarios WHERE id = $1 AND eliminado_en IS NULL FOR NO KEY UPDATE;

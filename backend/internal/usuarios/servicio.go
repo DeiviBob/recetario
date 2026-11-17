@@ -22,7 +22,22 @@ var (
 	LimiteIngresoPorIP     = limite.Regla{Max: 30, Ventana: time.Minute}
 	LimiteIngresoPorNickIP = limite.Regla{Max: 10, Ventana: time.Minute}
 	LimiteIngresoPorNick   = limite.Regla{Max: 100, Ventana: time.Hour}
+	// Borrar la cuenta pide la contraseña: con una cookie robada serviría para probarlas.
+	LimiteEliminarPorUsuario = limite.Regla{Max: 5, Ventana: time.Hour}
+	LimiteEliminarPorIP      = limite.Regla{Max: 30, Ventana: time.Hour}
 )
+
+// PlazoBloqueoBorrado es el lock_timeout de la transacción del borrado de cuenta: si
+// otra operación tiene bloqueada una de sus filas más que esto, no se borra nada (503).
+const PlazoBloqueoBorrado = 3 * time.Second
+
+// NoSePudoEliminar es una falla de la transacción del borrado de cuenta (bloqueo que
+// no se liberó a tiempo, error de la base…). Se hizo rollback: nada cambió (→ 503).
+type NoSePudoEliminar struct{ Err error }
+
+func (e *NoSePudoEliminar) Error() string { return "no se pudo eliminar la cuenta: " + e.Err.Error() }
+
+func (e *NoSePudoEliminar) Unwrap() error { return e.Err }
 
 const contrasenaSenuelo = "señuelo-para-igualar-tiempos"
 
@@ -76,6 +91,11 @@ type Servicio struct {
 	// Contadores del perfil público. Se asignan después de crear recetas y
 	// colecciones, que dependen de este servicio (UsarContadores).
 	recetasPublicas, coleccionesPublicas ContadorPublicas
+
+	// Borrado de cuenta (UsarBorrado), por el mismo motivo.
+	recetasDeCuenta     RecetasDeCuenta
+	coleccionesDeCuenta ColeccionesDeCuenta
+	plazoBloqueo        time.Duration
 }
 
 // Perfil es lo que muestra /@nick.
@@ -90,8 +110,16 @@ var ErrPerfilNoEncontrado = nuevoError("no_encontrado")
 
 // NuevoServicio crea el servicio. reloj es time.Now en main.
 func NuevoServicio(repo Repositorio, h Hasheador, l Limitador, reloj func() time.Time) *Servicio {
-	return &Servicio{repo: repo, hasheador: h, limitador: l, reloj: reloj}
+	return &Servicio{repo: repo, hasheador: h, limitador: l, reloj: reloj, plazoBloqueo: PlazoBloqueoBorrado}
 }
+
+// UsarBorrado conecta recetas y colecciones para el borrado de cuenta. Lo llama main una vez.
+func (s *Servicio) UsarBorrado(recetas RecetasDeCuenta, colecciones ColeccionesDeCuenta) {
+	s.recetasDeCuenta, s.coleccionesDeCuenta = recetas, colecciones
+}
+
+// UsarPlazoBloqueo cambia el lock_timeout del borrado (los tests lo bajan). Antes de servir.
+func (s *Servicio) UsarPlazoBloqueo(d time.Duration) { s.plazoBloqueo = d }
 
 // UsarContadores conecta los contadores del perfil (recetas y colecciones públicas).
 // Lo llama main una vez, antes de servir.
@@ -260,6 +288,79 @@ func (s *Servicio) Yo(ctx context.Context, usuarioID uuid.UUID, autenticado bool
 		return Usuario{}, ErrNoAutenticado
 	}
 	return u, err
+}
+
+// EliminarCuenta borra la cuenta de la sesión (ARQUITECTURA §9). La contraseña se
+// verifica antes de abrir la transacción (argon2 usa 64 MiB y tarda: no corre con
+// filas bloqueadas). Dentro, en este orden para no cruzarse con otras escrituras:
+// usuario (FOR UPDATE) → recetas (por id) → media → colecciones → usuario → sesiones.
+// Si algo falla adentro, rollback y *NoSePudoEliminar.
+func (s *Servicio) EliminarCuenta(ctx context.Context, ip string, usuarioID uuid.UUID, autenticado bool, contrasenaEntrada string, conservarPublicas bool) error {
+	if !autenticado {
+		return ErrNoAutenticado
+	}
+	if err := s.permitir("eliminar:usuario:"+usuarioID.String(), LimiteEliminarPorUsuario); err != nil {
+		return err
+	}
+	if err := s.permitir("eliminar:ip:"+ip, LimiteEliminarPorIP); err != nil {
+		return err
+	}
+	hash, err := s.repo.HashPorID(ctx, usuarioID)
+	if errors.Is(err, ErrNoEncontrado) {
+		return ErrNoAutenticado
+	}
+	if err != nil {
+		return err
+	}
+	contrasena, errContrasena := NormalizarContrasena(contrasenaEntrada)
+	if errContrasena != nil || hash == "" {
+		return ErrContrasenaIncorrecta
+	}
+	ok, err := s.hasheador.Verificar(ctx, contrasena, hash)
+	if err != nil {
+		return fmt.Errorf("verificar contraseña: %w", err)
+	}
+	if !ok {
+		return ErrContrasenaIncorrecta
+	}
+
+	err = s.repo.EnTx(ctx, func(ctx context.Context) error {
+		actual, err := s.repo.BloquearParaEliminar(ctx, usuarioID, s.plazoBloqueo)
+		if errors.Is(err, ErrNoEncontrado) {
+			return ErrNoAutenticado // otra solicitud la borró mientras se verificaba
+		}
+		if err != nil {
+			return err
+		}
+		if actual != hash {
+			return ErrContrasenaIncorrecta
+		}
+		if err := s.recetasDeCuenta.AnonimizarOEliminarDe(ctx, usuarioID, conservarPublicas, IDAnonimo); err != nil {
+			return fmt.Errorf("recetas: %w", err)
+		}
+		if err := s.coleccionesDeCuenta.EliminarDe(ctx, usuarioID); err != nil {
+			return fmt.Errorf("colecciones: %w", err)
+		}
+		if err := s.repo.MarcarEliminado(ctx, usuarioID, s.ahora()); err != nil {
+			return err
+		}
+		return s.repo.BorrarSesionesDe(ctx, usuarioID)
+	})
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, ErrNoAutenticado), errors.Is(err, ErrContrasenaIncorrecta):
+		return err
+	default:
+		return &NoSePudoEliminar{Err: err}
+	}
+}
+
+// BloquearVigente bloquea la cuenta hasta el fin de la transacción del contexto si no
+// está eliminada (false si lo está). Lo usa recetas al crear: serializa las altas de un
+// usuario (tope de recetas) y espera a un borrado de cuenta en curso.
+func (s *Servicio) BloquearVigente(ctx context.Context, usuarioID uuid.UUID) (bool, error) {
+	return s.repo.BloquearVigente(ctx, usuarioID)
 }
 
 // NickDe devuelve el nick visible de un autor (sin '@'). Un autor eliminado se

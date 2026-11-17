@@ -273,3 +273,40 @@ func TestOrigenAjenoEs403(t *testing.T) {
 		t.Fatalf("status = %d", rec.Code)
 	}
 }
+
+// DELETE /usuarios/yo: los errores de antes de la transacción (el flujo completo, con
+// recetas y colecciones reales, está en cmd/server/cuenta_test.go).
+func TestEliminarCuentaErroresHTTP(t *testing.T) {
+	a := nuevaAPI(t, false, limite.NuevoEnMemoria(time.Now))
+	ip := ipUnica()
+	reg := a.hacer(http.MethodPost, "/auth/registro", credenciales(nickUnico("borrar"), "una contraseña"), nil, ip)
+	if reg.status != http.StatusCreated {
+		t.Fatalf("registro: %d %s", reg.status, reg.cuerpo)
+	}
+	cuerpo := func(contrasena string) string {
+		b, _ := json.Marshal(map[string]any{"contrasena": contrasena, "conservarPublicas": true})
+		return string(b)
+	}
+
+	if r := a.hacer(http.MethodDelete, "/usuarios/yo", cuerpo("una contraseña"), nil, ip); r.status != http.StatusUnauthorized ||
+		r.problema(t).Codigo != "no_autenticado" {
+		t.Errorf("sin sesión: %d %s", r.status, r.cuerpo)
+	}
+	if r := a.hacer(http.MethodDelete, "/usuarios/yo", `{"contrasena":"una contraseña"}`, reg.cookie, ip); r.status != http.StatusBadRequest {
+		t.Errorf("sin conservarPublicas: %d %s", r.status, r.cuerpo)
+	}
+	var r respuesta
+	for i := range usuarios.LimiteEliminarPorUsuario.Max {
+		r = a.hacer(http.MethodDelete, "/usuarios/yo", cuerpo("otra contraseña"), reg.cookie, ip)
+		if r.status != http.StatusForbidden || r.problema(t).Codigo != "contrasena_incorrecta" || r.cookie != nil {
+			t.Fatalf("intento %d: %d %s", i+1, r.status, r.cuerpo)
+		}
+	}
+	r = a.hacer(http.MethodDelete, "/usuarios/yo", cuerpo("una contraseña"), reg.cookie, ip)
+	if r.status != http.StatusTooManyRequests || r.problema(t).Codigo != "demasiados_intentos" || r.header.Get("Retry-After") == "" {
+		t.Fatalf("sexto intento: %d %s", r.status, r.cuerpo)
+	}
+	if yo := a.hacer(http.MethodGet, "/auth/yo", "", reg.cookie, ip); yo.status != http.StatusOK {
+		t.Errorf("la sesión dejó de valer: %d", yo.status)
+	}
+}

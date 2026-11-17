@@ -35,3 +35,14 @@ LIMIT @max;
 -- name: BorrarMedia :execrows
 -- Solo si sigue sin receta: si se asoció entre que se listó y ahora, no se toca.
 DELETE FROM media WHERE id = @id AND receta_id IS NULL;
+
+-- name: TransferirMedia :exec
+-- Borrado de cuenta con recetas conservadas (R15): su media pasa al anónimo (media_receta).
+UPDATE media SET usuario_id = @destino::uuid
+WHERE receta_id = ANY (@receta_ids::uuid[]);
+
+-- name: LiberarMediaDe :exec
+-- Borrado de cuenta: toda la media que le queda al usuario (de recetas borradas ahora o
+-- antes) queda sin receta y la limpieza la borra a las 24 h. Índice media_usuario.
+UPDATE media SET receta_id = NULL, asociado_en = @ahora::timestamptz
+WHERE usuario_id = @usuario_id AND receta_id IS NOT NULL;

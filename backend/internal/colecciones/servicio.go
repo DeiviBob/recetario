@@ -129,8 +129,12 @@ func (s *Servicio) Crear(ctx context.Context, usuario uuid.UUID, autenticado boo
 		return Vista{}, err
 	}
 	err = s.repo.EnTx(ctx, func(ctx context.Context) error {
-		if err := s.repo.BloquearUsuario(ctx, usuario); err != nil {
+		vigente, err := s.repo.BloquearUsuario(ctx, usuario)
+		if err != nil {
 			return err
+		}
+		if !vigente {
+			return ErrNoAutenticado // la cuenta se eliminó (ARQUITECTURA §9)
 		}
 		n, err := s.repo.ContarDeUsuario(ctx, usuario)
 		if err != nil {
@@ -386,6 +390,13 @@ func (s *Servicio) ListarPublicasDe(ctx context.Context, nick, cursor string, li
 		p.Colecciones[i] = Vista{Coleccion: f, AutorNick: autor}
 	}
 	return p, nil
+}
+
+// EliminarDe borra (soft delete) todas las colecciones de un usuario: lo usa el borrado
+// de cuenta (ARQUITECTURA §9), dentro de su transacción. Sus ítems quedan ocultos detrás
+// de la colección borrada.
+func (s *Servicio) EliminarDe(ctx context.Context, usuario uuid.UUID) error {
+	return s.repo.EliminarDeUsuario(ctx, usuario, s.ahora())
 }
 
 // ContarPublicasDe cuenta las colecciones públicas de un usuario (perfil; lo usa usuarios).

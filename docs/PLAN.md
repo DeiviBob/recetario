@@ -244,16 +244,42 @@ Decisiones: ARQUITECTURA §13.26–29 y §14 (Fase 6).
 
 ## Fase 7 — Eliminar cuenta
 
-- [ ] `DELETE /usuarios/yo` en una transacción (ARQUITECTURA §9).
-- [ ] Autores eliminados se muestran como `@anonimo` en todos lados.
-- [ ] Front: `/cuenta` con la pregunta de conservar públicas, contraseña y confirmación final.
+- [x] `DELETE /usuarios/yo` en una transacción (ARQUITECTURA §9).
+- [x] Autores eliminados se muestran como `@anonimo` en todos lados.
+- [x] Front: `/cuenta` con la pregunta de conservar públicas, contraseña y confirmación final.
+- [x] Agregados acordados: tope de 5000 recetas por usuario (`422 demasiadas_recetas`, §13.30);
+      cualquier falla dentro de la transacción → rollback y `503 tiempo_agotado` (§13.31); R15
+      también con "No" (§13.32); 5 intentos por hora por usuario; media de la cuenta liberada para
+      la limpieza; `@anonimo` sin perfil (404) ni enlace.
 
 **Aceptación:**
-- Con "Sí": sus recetas públicas siguen en la búsqueda con autor `@anonimo`; las privadas desaparecen; sus sesiones dejan de valer.
-- Con "No": desaparecen todas; en colecciones de otros quedan "no disponible".
-- El usuario eliminado no puede ingresar y su nick no se puede volver a registrar.
+- [x] Con "Sí": sus recetas públicas siguen en la búsqueda con autor `@anonimo`; las privadas desaparecen; sus sesiones dejan de valer.
+- [x] Con "No": desaparecen todas; en colecciones de otros quedan "no disponible".
+- [x] El usuario eliminado no puede ingresar y su nick no se puede volver a registrar.
 
----
+✅ Verificado el 2026-11-16. Cada criterio tiene test de punta a punta en Go con todos los módulos
+reales y dos personas (`cmd/server/cuenta_test.go`: Ana borra, Beto la referencia, la colecciona y
+tiene una copia "basada en" ella; se verifica lo que ven Beto y alguien sin sesión: detalle,
+`referenciasResueltas` sin nombre, colección, búsqueda, "Usada en", fotos, perfiles, `basadaEn`),
+en el servicio (`usuarios/servicio_eliminar_test.go`, `colecciones/servicio_cuenta_test.go`), en
+HTTP (`usuarios/http/handler_test.go`), en Vitest (`features/cuenta/cuenta.test.tsx`) y en
+Playwright (`e2e/cuenta.spec.ts`), más prueba manual con `curl` (204 + `Set-Cookie: sesion=; Max-Age=0`).
+`make lint test` en verde.
+- Rollback: con una receta de Ana bloqueada desde otra conexión, el borrado da `503 tiempo_agotado`
+  y nada cambia (recetas, media, colecciones, sesiones, hash, `basadaEn`); Ana sigue ingresando y su
+  cookie vale. Sin el bloqueo, el mismo pedido funciona.
+- Concurrencia (`cmd/server/cuenta_concurrencia_test.go`, `-race -count=5`): borrado contra edición,
+  cambio de visibilidad y alta de la misma cuenta, y dos borrados con copias cruzadas: sin deadlocks
+  ni 5xx, sin recetas vigentes de la cuenta borrada. Tope: con 4999, dos altas a la vez → una 201 y
+  una 422 (`cmd/server/cuenta_tope_test.go`).
+- Tiempo con 5000 recetas (2500 públicas), 2000 fotos y 50 colecciones, entre 40k de relleno: **127 ms**
+  por la API (criterio < 4 s). Sobre la base de carga (2M recetas): 5000 sintéticas en ~330 ms
+  (anonimizar las públicas, 293 ms, es lo más caro); el usuario real con más recetas (503) en ~50 ms.
+- `EXPLAIN ANALYZE` (`cmd/server/cuenta_tope_test.go`, -v): bloquear recetas → BitmapOr de
+  `recetas_usuario_actualizada` + `recetas_basada_en_usuario`, 2,4 ms; anonimizar → `recetas_usuario_publica`;
+  borrar el resto → `recetas_usuario_actualizada`, 11,7 ms; R15 → `recetas_basada_en_usuario`, 0,01 ms;
+  liberar media → `media_usuario`, 6,3 ms; transferir media → `media_receta`. Colecciones y sesiones, por
+  ser tablas chicas en el test, van por Seq Scan (tienen índice por usuario).
 
 ## Fase 8 — Copiar receta (basadaEn)
 

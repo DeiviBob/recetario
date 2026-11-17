@@ -130,6 +130,7 @@ var (
 	ErrDemasiadosTags      = nuevoError("demasiados_tags")
 	ErrVisibilidadInvalida = nuevoError("visibilidad_invalida")
 	ErrCursorInvalido      = nuevoError("cursor_invalido")
+	ErrDemasiadasRecetas   = nuevoError("demasiadas_recetas")
 
 	ErrNoEncontrada     = nuevoError("no_encontrado")
 	ErrSinPermiso       = nuevoError("sin_permiso")

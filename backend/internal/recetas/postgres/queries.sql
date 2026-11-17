@@ -226,3 +226,36 @@ FROM recetas
 WHERE id = ANY (@ids::uuid[])
   AND eliminado_en IS NULL
   AND (visibilidad = 'publica' OR usuario_id = @viewer);
+
+-- name: ContarVigentesDeUsuario :one
+-- Tope de recetas por usuario (ARQUITECTURA §5): cuenta hasta @tope sobre
+-- recetas_usuario_actualizada (index-only); no hace falta saber cuántas más hay.
+SELECT count(*)::int AS cantidad
+FROM (SELECT 1 FROM recetas WHERE usuario_id = @usuario_id AND eliminado_en IS NULL LIMIT @tope::int) t;
+
+-- name: BloquearRecetasDeCuenta :exec
+-- Borrado de cuenta (ARQUITECTURA §9): bloquea, en orden de id, las vigentes del usuario
+-- y las copias de sus recetas (R15). Con un solo orden global, dos borrados de cuenta
+-- con copias cruzadas no se bloquean mutuamente. recetas_usuario_actualizada +
+-- recetas_basada_en_usuario (BitmapOr).
+SELECT id FROM recetas
+WHERE (usuario_id = @usuario_id AND eliminado_en IS NULL) OR basada_en_usuario_id = @usuario_id
+ORDER BY id
+FOR UPDATE;
+
+-- name: AnonimizarPublicas :many
+-- R15: las públicas vigentes pasan al autor anónimo. Sin tocar actualizada_en ni version
+-- (no suben en la búsqueda, que ordena por la más nueva).
+UPDATE recetas SET usuario_id = @anonimo
+WHERE usuario_id = @usuario_id AND eliminado_en IS NULL AND visibilidad = 'publica'
+RETURNING id;
+
+-- name: ReasignarBasadaEn :exec
+-- R15: ninguna copia sigue mostrando el id del usuario eliminado (también las borradas).
+UPDATE recetas SET basada_en_usuario_id = @anonimo
+WHERE basada_en_usuario_id = @usuario_id;
+
+-- name: EliminarVigentesDeUsuario :exec
+-- Soft delete del resto (privadas, o todas sin conservar).
+UPDATE recetas SET eliminado_en = @eliminado_en::timestamptz
+WHERE usuario_id = @usuario_id AND eliminado_en IS NULL;

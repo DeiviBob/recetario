@@ -131,6 +131,44 @@ func (s *Servicio) ahora() time.Time {
 	return s.reloj().UTC().Truncate(time.Microsecond)
 }
 
+// RecetasPorUsuarioMax es el tope de recetas vigentes (privadas y públicas) por usuario
+// (ARQUITECTURA §5 y §13.30): acota lo que bloquea y escribe el borrado de cuenta.
+const RecetasPorUsuarioMax = 5000
+
+// AnonimizarOEliminarDe es la parte de recetas del borrado de cuenta (ARQUITECTURA §9),
+// en la transacción de usuarios. Bloquea primero (en orden de id) y después escribe:
+// con conservarPublicas, las públicas vigentes y su media pasan a anonimo (R15, sin
+// tocar actualizada_en ni version); basadaEn deja de apuntar al usuario (siempre); el
+// resto se borra y su media queda libre para la limpieza. receta_referencias no se toca:
+// las borradas se filtran por eliminado_en y se muestran como "no disponible" (R8).
+func (s *Servicio) AnonimizarOEliminarDe(ctx context.Context, usuario uuid.UUID, conservarPublicas bool, anonimo uuid.UUID) error {
+	return s.repo.EnTx(ctx, func(ctx context.Context) error {
+		if err := s.repo.BloquearDeCuenta(ctx, usuario); err != nil {
+			return err
+		}
+		var conservadas []uuid.UUID
+		if conservarPublicas {
+			var err error
+			if conservadas, err = s.repo.AnonimizarPublicas(ctx, usuario, anonimo); err != nil {
+				return err
+			}
+		}
+		if err := s.repo.ReasignarBasadaEn(ctx, usuario, anonimo); err != nil {
+			return err
+		}
+		if err := s.repo.EliminarVigentesDe(ctx, usuario, s.ahora()); err != nil {
+			return err
+		}
+		if err := s.fotos.TransferirA(ctx, conservadas, anonimo); err != nil {
+			return fmt.Errorf("transferir fotos: %w", err)
+		}
+		if err := s.fotos.LiberarDe(ctx, usuario); err != nil {
+			return fmt.Errorf("liberar fotos: %w", err)
+		}
+		return nil
+	})
+}
+
 // Crear guarda una receta nueva del usuario de la sesión. Siempre privada (R12).
 func (s *Servicio) Crear(ctx context.Context, usuario uuid.UUID, autenticado bool, c Contenido) (Detalle, error) {
 	if !autenticado {
@@ -142,6 +180,22 @@ func (s *Servicio) Crear(ctx context.Context, usuario uuid.UUID, autenticado boo
 	}
 	var d Detalle
 	err = s.repo.EnTx(ctx, func(ctx context.Context) error {
+		// La cuenta bloqueada serializa las altas del usuario (tope) y espera a un borrado
+		// de cuenta en curso: después de esperarlo, la cuenta ya no está vigente.
+		vigente, err := s.autores.BloquearVigente(ctx, usuario)
+		if err != nil {
+			return err
+		}
+		if !vigente {
+			return ErrNoAutenticado
+		}
+		n, err := s.repo.ContarVigentesDe(ctx, usuario, RecetasPorUsuarioMax)
+		if err != nil {
+			return err
+		}
+		if n >= RecetasPorUsuarioMax {
+			return &ErrorValidacion{Campos: []CampoInvalido{{Campo: "recetas", Err: ErrDemasiadasRecetas}}}
+		}
 		// Al crear no hay id propio todavía (R5 no puede pasar) ni referencias previas.
 		refs, err := s.validarReferencias(ctx, usuario, uuid.Nil, listo, nil)
 		if err != nil {

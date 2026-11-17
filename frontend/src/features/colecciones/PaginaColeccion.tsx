@@ -2,7 +2,6 @@ import { useId, useState, type SyntheticEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 
 import { ErrorDeApi, type Coleccion, type ItemColeccion } from "../../api/cliente";
-import { mostrarNick } from "../../shared/reglas/nick";
 import { claseBotonIcono, claseBotonPrimario, claseBotonSecundario, claseCampo } from "../../shared/ui/estilos";
 import { useYo } from "../auth/useYo";
 import { TarjetaResultado } from "../busqueda/TarjetaResultado";
@@ -20,6 +19,7 @@ import {
 } from "./api";
 import { mensajeDeColeccion } from "./mensajes";
 import { cantidadDeRecetas } from "./textos";
+import { EnlaceAutor } from "../../shared/ui/EnlaceAutor";
 
 function NoDisponible() {
   return (
@@ -221,7 +221,7 @@ function Detalle({ coleccion: c, esMia }: { coleccion: Coleccion; esMia: boolean
           <EtiquetaVisibilidad visibilidad={c.visibilidad} />
         </div>
         <p className="text-sm text-stone-500">
-          de <Link to={`/@${c.autor.nick}`} className="hover:text-orange-700">{mostrarNick(c.autor.nick)}</Link>
+          de <EnlaceAutor nick={c.autor.nick} />
           {" · "}{cantidadDeRecetas(c.cantidadRecetas)}
         </p>
         {c.descripcion && <p className="whitespace-pre-line text-stone-700">{c.descripcion}</p>}

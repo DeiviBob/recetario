@@ -31,6 +31,7 @@ const origenTest = "http://localhost:5173"
 type pila struct {
 	t       *testing.T
 	handler http.Handler
+	app     app
 }
 
 func nuevaPila(t *testing.T) *pila {
@@ -48,12 +49,13 @@ func nuevaPila(t *testing.T) *pila {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = a.cerrar() })
-	return &pila{t: t, handler: a.handler}
+	return &pila{t: t, handler: a.handler, app: a}
 }
 
 type resp struct {
-	status int
-	cuerpo []byte
+	status  int
+	cuerpo  []byte
+	cookies []*http.Cookie
 }
 
 func (r resp) json(t *testing.T, v any) {
@@ -76,7 +78,7 @@ func (p *pila) hacer(metodo, ruta, tipo string, cuerpo io.Reader, sesionToken st
 	rec := httptest.NewRecorder()
 	p.handler.ServeHTTP(rec, req)
 	b, _ := io.ReadAll(rec.Result().Body)
-	return resp{status: rec.Code, cuerpo: b}
+	return resp{status: rec.Code, cuerpo: b, cookies: rec.Result().Cookies()}
 }
 
 func (p *pila) json(metodo, ruta string, cuerpo any, token string) resp {

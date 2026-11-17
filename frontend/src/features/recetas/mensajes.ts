@@ -4,6 +4,9 @@ import { PORCIONES_MAX } from "../../shared/reglas/escalado";
 import { REFERENCIAS_MAX } from "../../shared/reglas/referencias";
 import { TAG_LARGO_MAX, TAGS_MAX } from "../../shared/reglas/tags";
 
+/** Tope de recetas vigentes por usuario (ARQUITECTURA §5): el backend responde `demasiadas_recetas`. */
+export const RECETAS_POR_USUARIO_MAX = 5000;
+
 // Mensajes por `codigo` estable del backend (nunca por el texto del error).
 const MENSAJES: Record<string, string> = {
   nombre_vacio: "Escribí un nombre.",
@@ -31,6 +34,7 @@ const MENSAJES: Record<string, string> = {
   referencia_propia: "Una receta no puede usarse a sí misma.",
   demasiadas_referencias: `Podés usar hasta ${String(REFERENCIAS_MAX)} recetas distintas.`,
   receta_en_uso: "Otras recetas usan esta receta.",
+  demasiadas_recetas: `Llegaste al máximo de ${RECETAS_POR_USUARIO_MAX.toLocaleString("es-AR")} recetas. Borrá alguna para crear otra.`,
 };
 
 export const GENERICO = "No pudimos conectar con el servidor. Probá de nuevo en un rato.";
