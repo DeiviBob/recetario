@@ -98,7 +98,14 @@ function Perfil({ nick }: { nick: string }) {
   return (
     <section aria-labelledby="titulo-perfil" className="space-y-6">
       <header className="space-y-1">
-        <h1 id="titulo-perfil" className="text-3xl font-semibold">{mostrarNick(p.nick)}</h1>
+        <div className="flex flex-wrap items-center gap-3">
+          <h1 id="titulo-perfil" className="text-3xl font-semibold">{mostrarNick(p.nick)}</h1>
+          {p.esSistema && (
+            <span className="rounded-full border border-orange-300 bg-orange-50 px-2.5 py-0.5 text-sm font-medium text-orange-800">
+              Cuenta oficial
+            </span>
+          )}
+        </div>
         {yo.data?.nick === p.nick && (
           <p className="text-sm text-stone-600">Así ven tu perfil otras personas: solo lo que es público.</p>
         )}

@@ -44,12 +44,25 @@ func noEncontrado(err error) error {
 
 // CrearUsuario implementa usuarios.Repositorio.
 func (r *Repositorio) CrearUsuario(ctx context.Context, u usuarios.Usuario, passwordHash string, creado time.Time) error {
-	err := r.q(ctx).CrearUsuario(ctx, CrearUsuarioParams{
+	return errDeAlta(r.q(ctx).CrearUsuario(ctx, CrearUsuarioParams{
 		ID:           u.ID,
 		Nick:         string(u.Nick),
 		PasswordHash: pgtype.Text{String: passwordHash, Valid: true},
 		CreadoEn:     creado,
-	})
+	}))
+}
+
+// CrearUsuarioSistema implementa usuarios.Repositorio.
+func (r *Repositorio) CrearUsuarioSistema(ctx context.Context, u usuarios.Usuario, passwordHash string, creado time.Time) error {
+	return errDeAlta(r.q(ctx).CrearUsuarioSistema(ctx, CrearUsuarioSistemaParams{
+		ID:           u.ID,
+		Nick:         string(u.Nick),
+		PasswordHash: pgtype.Text{String: passwordHash, Valid: true},
+		CreadoEn:     creado,
+	}))
+}
+
+func errDeAlta(err error) error {
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == codigoUnicoViolado {
 		return usuarios.ErrNickTomado
@@ -58,6 +71,27 @@ func (r *Repositorio) CrearUsuario(ctx context.Context, u usuarios.Usuario, pass
 		return fmt.Errorf("crear usuario: %w", err)
 	}
 	return nil
+}
+
+// EstadoDeNick implementa usuarios.Repositorio.
+func (r *Repositorio) EstadoDeNick(ctx context.Context, nick usuarios.Nick) (bool, bool, error) {
+	f, err := r.q(ctx).EstadoDeNick(ctx, string(nick))
+	if err != nil {
+		return false, false, noEncontrado(err)
+	}
+	return f.EsSistema, f.Eliminado, nil
+}
+
+// CambiarHashSistema implementa usuarios.Repositorio.
+func (r *Repositorio) CambiarHashSistema(ctx context.Context, nick usuarios.Nick, passwordHash string) (uuid.UUID, error) {
+	id, err := r.q(ctx).CambiarHashSistema(ctx, CambiarHashSistemaParams{
+		Nick:         string(nick),
+		PasswordHash: pgtype.Text{String: passwordHash, Valid: true},
+	})
+	if err != nil {
+		return uuid.Nil, noEncontrado(err)
+	}
+	return id, nil
 }
 
 // CuentaPorNick implementa usuarios.Repositorio.
@@ -69,6 +103,7 @@ func (r *Repositorio) CuentaPorNick(ctx context.Context, nick usuarios.Nick) (us
 	return usuarios.Cuenta{
 		Usuario:      usuarios.Usuario{ID: f.ID, Nick: usuarios.Nick(f.Nick)},
 		PasswordHash: f.PasswordHash.String, // NULL → "" (no puede ingresar)
+		EsSistema:    f.EsSistema,
 	}, nil
 }
 
@@ -164,12 +199,12 @@ func (r *Repositorio) EnTx(ctx context.Context, fn func(ctx context.Context) err
 }
 
 // HashPorID implementa usuarios.Repositorio.
-func (r *Repositorio) HashPorID(ctx context.Context, id uuid.UUID) (string, error) {
-	h, err := r.q(ctx).HashPorID(ctx, id)
+func (r *Repositorio) HashPorID(ctx context.Context, id uuid.UUID) (string, bool, error) {
+	f, err := r.q(ctx).HashPorID(ctx, id)
 	if err != nil {
-		return "", noEncontrado(err)
+		return "", false, noEncontrado(err)
 	}
-	return h.String, nil
+	return f.PasswordHash.String, f.EsSistema, nil
 }
 
 // BloquearParaEliminar implementa usuarios.Repositorio. El plazo vale hasta el fin de
@@ -202,13 +237,17 @@ func (r *Repositorio) BorrarSesionesDe(ctx context.Context, usuarioID uuid.UUID)
 }
 
 // BloquearVigente implementa usuarios.Repositorio.
-func (r *Repositorio) BloquearVigente(ctx context.Context, id uuid.UUID) (bool, error) {
-	_, err := r.q(ctx).BloquearVigente(ctx, id)
+func (r *Repositorio) BloquearVigente(ctx context.Context, id uuid.UUID) (bool, *int, error) {
+	tope, err := r.q(ctx).BloquearVigente(ctx, id)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
+		return false, nil, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("bloquear usuario: %w", err)
+		return false, nil, fmt.Errorf("bloquear usuario: %w", err)
 	}
-	return true, nil
+	if !tope.Valid {
+		return true, nil, nil
+	}
+	n := int(tope.Int32)
+	return true, &n, nil
 }

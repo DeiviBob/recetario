@@ -36,7 +36,15 @@ make db-up      # Postgres 17 en :5432 (docker compose)
 make migrate    # migraciones
 make gen        # código generado (sqlc, oapi-codegen, tipos de TS)
 make seed       # 500 usuarios con recetas y colecciones de ejemplo (opcional)
+make cuenta-sistema  # crea la cuenta oficial @recetario (opcional, ver abajo)
 ```
+
+**Cuenta de sistema `@recetario`** (catálogo de plantillas, sin tope de recetas y que no se puede
+borrar; ARQUITECTURA §4 y §13.38). `make cuenta-sistema` la crea si no existe e imprime su
+contraseña **una sola vez**: copiala en ese momento, porque no se guarda en ningún lado (en la base
+queda solo el hash). Si ya existe, no hace nada ni imprime ninguna contraseña. Si la perdiste,
+`make cuenta-sistema rotar=1` genera otra, la imprime una vez y cierra todas las sesiones de la
+cuenta. Las recetas se cargan ingresando como `@recetario` y usando la app o la API.
 
 Después, en dos terminales:
 
@@ -65,6 +73,7 @@ La configuración tiene valores por defecto para desarrollo. Para cambiar algo, 
 | `make test` | Todos los tests (ver abajo) |
 | `make auditar` | Vulnerabilidades conocidas: govulncheck y `npm audit` de las dependencias de producción (necesita red) |
 | `make seed` | Datos de prueba en la base de desarrollo (`SEED_USUARIOS=500`) |
+| `make cuenta-sistema` / `rotar=1` | Crea `@recetario` e imprime su contraseña una vez / contraseña nueva y cierra sus sesiones |
 | `make carga` / `make carga-migrar` / `make carga-k6` | Prueba de carga (ver abajo) |
 
 Antes de dar algo por terminado: `make lint test`.

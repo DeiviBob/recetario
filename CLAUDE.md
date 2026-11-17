@@ -39,6 +39,7 @@ make front        # corre Vite en :5173 (proxy /api → :8080)
 make test         # tests de back y front
 make lint         # golangci-lint + eslint + tsc --noEmit
 make seed         # datos de prueba en la base de dev (SEED_USUARIOS, por defecto 500)
+make cuenta-sistema # crea @recetario (sin tope, no se borra) e imprime su contraseña UNA vez; rotar=1 la cambia
 make carga        # recrea recetario_carga con 100k usuarios (~2M recetas, ~2 min, 4,3 GB)
 make carga-migrar # aplica migraciones nuevas a recetario_carga sin recrearla
 make carga-k6     # k6 (Docker) contra recetario_carga: toda la app, p95 < 150 ms por endpoint

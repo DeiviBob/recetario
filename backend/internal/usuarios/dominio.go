@@ -41,12 +41,18 @@ var IDAnonimo = uuid.MustParse("00000000-0000-7000-8000-000000000000")
 // NicksReservados no se pueden registrar. "yo" queda aunque sea más corto que
 // el mínimo, por si el mínimo cambia (protege la ruta /usuarios/yo).
 var NicksReservados = map[Nick]bool{
-	"anonimo": true,
-	"admin":   true,
-	"soporte": true,
-	"api":     true,
-	"yo":      true,
+	"anonimo":   true,
+	"admin":     true,
+	"soporte":   true,
+	"api":       true,
+	"yo":        true,
+	NickSistema: true,
 }
+
+// NickSistema es la cuenta oficial (catálogo de plantillas, ARQUITECTURA §13.38). Está
+// reservado para el registro, pero la cuenta existe: puede ingresar y tiene perfil. Solo la
+// crea cmd/cuenta-sistema.
+const NickSistema Nick = "recetario"
 
 var patronNick = regexp.MustCompile(`^[a-z0-9_]+$`)
 
@@ -70,6 +76,7 @@ var (
 	ErrNoAutenticado         = nuevoError("no_autenticado")
 	ErrDemasiadosIntentos    = nuevoError("demasiados_intentos")
 	ErrContrasenaIncorrecta  = nuevoError("contrasena_incorrecta")
+	ErrCuentaSistema         = nuevoError("cuenta_sistema")
 )
 
 // Codigo devuelve el código estable de un error de dominio, o "" si no lo es.
@@ -83,8 +90,32 @@ func Codigo(err error) string {
 
 // NormalizarNick aplica, en orden: recortar espacios, quitar un '@' inicial,
 // pasar a minúsculas, largo (en caracteres), caracteres válidos y reservados.
-// Casos en testdata/compartido/nick.json.
+// Es la regla del registro. Casos en testdata/compartido/nick.json.
 func NormalizarNick(entrada string) (Nick, error) {
+	nick, err := normalizarFormato(entrada)
+	if err != nil {
+		return "", err
+	}
+	if NicksReservados[nick] {
+		return "", ErrNickReservado
+	}
+	return nick, nil
+}
+
+// NormalizarNickExistente es NormalizarNick para buscar una cuenta que ya existe
+// (ingreso, perfil): acepta además NickSistema, reservado solo para el registro.
+func NormalizarNickExistente(entrada string) (Nick, error) {
+	nick, err := normalizarFormato(entrada)
+	if err != nil {
+		return "", err
+	}
+	if NicksReservados[nick] && nick != NickSistema {
+		return "", ErrNickReservado
+	}
+	return nick, nil
+}
+
+func normalizarFormato(entrada string) (Nick, error) {
 	s := strings.TrimSpace(entrada)
 	s = strings.TrimPrefix(s, "@")
 	s = strings.ToLower(s)
@@ -97,11 +128,7 @@ func NormalizarNick(entrada string) (Nick, error) {
 	if !patronNick.MatchString(s) {
 		return "", ErrNickInvalido
 	}
-	nick := Nick(s)
-	if NicksReservados[nick] {
-		return "", ErrNickReservado
-	}
-	return nick, nil
+	return Nick(s), nil
 }
 
 // NormalizarContrasena pasa la contraseña a NFC (la misma "ñ" puede llegar

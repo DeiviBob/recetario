@@ -91,4 +91,6 @@ type Usuario struct {
 	PasswordHash pgtype.Text
 	CreadoEn     time.Time
 	EliminadoEn  pgtype.Timestamptz
+	EsSistema    bool
+	TopeRecetas  pgtype.Int4
 }

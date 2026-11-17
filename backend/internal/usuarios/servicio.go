@@ -101,6 +101,7 @@ type Servicio struct {
 // Perfil es lo que muestra /@nick.
 type Perfil struct {
 	Nick                Nick
+	EsSistema           bool
 	RecetasPublicas     int
 	ColeccionesPublicas int
 }
@@ -184,7 +185,7 @@ func (s *Servicio) Ingresar(ctx context.Context, ip, nickEntrada, contrasenaEntr
 	if err := s.permitir("ingreso:ip:"+ip, LimiteIngresoPorIP); err != nil {
 		return Ingreso{}, err
 	}
-	nick, errNick := NormalizarNick(nickEntrada)
+	nick, errNick := NormalizarNickExistente(nickEntrada)
 	if errNick == nil {
 		if err := s.permitir("ingreso:nick-ip:"+string(nick)+"|"+ip, LimiteIngresoPorNickIP); err != nil {
 			return Ingreso{}, err
@@ -314,17 +315,22 @@ func (s *Servicio) EliminarCuenta(ctx context.Context, ip string, usuarioID uuid
 	if !autenticado {
 		return ErrNoAutenticado
 	}
-	if err := s.permitir("eliminar:usuario:"+usuarioID.String(), LimiteEliminarPorUsuario); err != nil {
-		return err
-	}
-	if err := s.permitir("eliminar:ip:"+ip, LimiteEliminarPorIP); err != nil {
-		return err
-	}
-	hash, err := s.repo.HashPorID(ctx, usuarioID)
+	// La cuenta de sistema no se borra (ARQUITECTURA §13.38): se responde antes de los
+	// límites y de argon2, así que no gasta intentos ni prueba la contraseña.
+	hash, esSistema, err := s.repo.HashPorID(ctx, usuarioID)
 	if errors.Is(err, ErrNoEncontrado) {
 		return ErrNoAutenticado
 	}
 	if err != nil {
+		return err
+	}
+	if esSistema {
+		return ErrCuentaSistema
+	}
+	if err := s.permitir("eliminar:usuario:"+usuarioID.String(), LimiteEliminarPorUsuario); err != nil {
+		return err
+	}
+	if err := s.permitir("eliminar:ip:"+ip, LimiteEliminarPorIP); err != nil {
 		return err
 	}
 	contrasena, errContrasena := NormalizarContrasena(contrasenaEntrada)
@@ -374,7 +380,8 @@ func (s *Servicio) EliminarCuenta(ctx context.Context, ip string, usuarioID uuid
 // BloquearVigente bloquea la cuenta hasta el fin de la transacción del contexto si no
 // está eliminada (false si lo está). Lo usa recetas al crear: serializa las altas de un
 // usuario (tope de recetas) y espera a un borrado de cuenta en curso.
-func (s *Servicio) BloquearVigente(ctx context.Context, usuarioID uuid.UUID) (bool, error) {
+// tope es el tope de recetas de la cuenta (nil = sin tope, cuenta de sistema).
+func (s *Servicio) BloquearVigente(ctx context.Context, usuarioID uuid.UUID) (bool, *int, error) {
 	return s.repo.BloquearVigente(ctx, usuarioID)
 }
 
@@ -416,35 +423,41 @@ func (s *Servicio) NicksDe(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]
 }
 
 // IDPublicoDeNick resuelve el nick de un perfil público (con o sin '@', sin distinguir
-// mayúsculas). ok = false si el formato no es válido, es reservado (anonimo) o la cuenta
-// no existe o está eliminada: para el perfil no se distinguen. Lo usan otros módulos.
+// mayúsculas). ok = false si el formato no es válido, es reservado (anonimo; la cuenta de
+// sistema sí tiene perfil) o la cuenta no existe o está eliminada: para el perfil no se
+// distinguen. Lo usan otros módulos.
 func (s *Servicio) IDPublicoDeNick(ctx context.Context, entrada string) (uuid.UUID, bool, error) {
-	nick, err := NormalizarNick(entrada)
+	c, ok, err := s.cuentaPublica(ctx, entrada)
+	return c.ID, ok, err
+}
+
+func (s *Servicio) cuentaPublica(ctx context.Context, entrada string) (Cuenta, bool, error) {
+	nick, err := NormalizarNickExistente(entrada)
 	if err != nil {
-		return uuid.Nil, false, nil
+		return Cuenta{}, false, nil
 	}
 	c, err := s.repo.CuentaPorNick(ctx, nick)
 	if errors.Is(err, ErrNoEncontrado) {
-		return uuid.Nil, false, nil
+		return Cuenta{}, false, nil
 	}
 	if err != nil {
-		return uuid.Nil, false, fmt.Errorf("perfil %s: %w", nick, err)
+		return Cuenta{}, false, fmt.Errorf("perfil %s: %w", nick, err)
 	}
-	return c.ID, true, nil
+	return c, true, nil
 }
 
 // Perfil devuelve el perfil público de nick con la cantidad de recetas y colecciones
 // públicas. ErrPerfilNoEncontrado si no hay perfil (ver IDPublicoDeNick).
 func (s *Servicio) Perfil(ctx context.Context, entrada string) (Perfil, error) {
-	id, ok, err := s.IDPublicoDeNick(ctx, entrada)
+	c, ok, err := s.cuentaPublica(ctx, entrada)
 	if err != nil {
 		return Perfil{}, err
 	}
 	if !ok {
 		return Perfil{}, ErrPerfilNoEncontrado
 	}
-	nick, _ := NormalizarNick(entrada) // ya validado
-	p := Perfil{Nick: nick}
+	id := c.ID
+	p := Perfil{Nick: c.Nick, EsSistema: c.EsSistema}
 	if p.RecetasPublicas, err = s.recetasPublicas.ContarPublicasDe(ctx, id); err != nil {
 		return Perfil{}, fmt.Errorf("recetas públicas: %w", err)
 	}
@@ -474,4 +487,84 @@ func (s *Servicio) ValidarSesion(ctx context.Context, tokenHash []byte) (sesion.
 		res.Renovada, res.ExpiraEn = true, expira
 	}
 	return res, nil
+}
+
+// Errores de la cuenta de sistema (cmd/cuenta-sistema). No llegan a la API.
+var (
+	// ErrNickSistemaOcupado: el nick de sistema lo tiene una cuenta que no es de sistema,
+	// o la de sistema está eliminada (el nick no se libera).
+	ErrNickSistemaOcupado = errors.New("@" + string(NickSistema) + " existe y no es una cuenta de sistema vigente")
+	// ErrNoExisteCuentaSistema: se pidió rotar la contraseña de una cuenta que no existe.
+	ErrNoExisteCuentaSistema = errors.New("no existe la cuenta de sistema @" + string(NickSistema))
+)
+
+// CrearCuentaSistema crea @recetario (es_sistema, sin tope de recetas; ARQUITECTURA
+// §13.38) con esa contraseña, si no existe. creada = false si ya existía (no cambia nada,
+// tampoco si otra corrida la creó al mismo tiempo). La contraseña no se guarda ni se
+// loguea: solo su hash.
+func (s *Servicio) CrearCuentaSistema(ctx context.Context, contrasena string) (creada bool, err error) {
+	if ok, err := s.existeCuentaSistema(ctx); err != nil || ok {
+		return false, err
+	}
+	hash, err := s.hashSistema(ctx, contrasena)
+	if err != nil {
+		return false, err
+	}
+	id, err := ids.Nuevo()
+	if err != nil {
+		return false, err
+	}
+	err = s.repo.CrearUsuarioSistema(ctx, Usuario{ID: id, Nick: NickSistema}, hash, s.ahora())
+	if errors.Is(err, ErrNickTomado) {
+		_, err = s.existeCuentaSistema(ctx) // otra corrida la creó recién
+		return false, err
+	}
+	return err == nil, err
+}
+
+// existeCuentaSistema: true si @recetario existe como cuenta de sistema vigente; error si
+// el nick lo tiene otra cuenta (ErrNickSistemaOcupado).
+func (s *Servicio) existeCuentaSistema(ctx context.Context) (bool, error) {
+	esSistema, eliminado, err := s.repo.EstadoDeNick(ctx, NickSistema)
+	switch {
+	case errors.Is(err, ErrNoEncontrado):
+		return false, nil
+	case err != nil:
+		return false, err
+	case !esSistema || eliminado:
+		return false, ErrNickSistemaOcupado
+	}
+	return true, nil
+}
+
+// RotarContrasenaSistema cambia la contraseña de @recetario y cierra todas sus sesiones,
+// en una transacción. ErrNoExisteCuentaSistema si no existe.
+func (s *Servicio) RotarContrasenaSistema(ctx context.Context, contrasena string) error {
+	hash, err := s.hashSistema(ctx, contrasena) // argon2 fuera de la transacción
+	if err != nil {
+		return err
+	}
+	return s.repo.EnTx(ctx, func(ctx context.Context) error {
+		id, err := s.repo.CambiarHashSistema(ctx, NickSistema, hash)
+		if errors.Is(err, ErrNoEncontrado) {
+			return ErrNoExisteCuentaSistema
+		}
+		if err != nil {
+			return fmt.Errorf("cambiar contraseña: %w", err)
+		}
+		return s.repo.BorrarSesionesDe(ctx, id)
+	})
+}
+
+// hashSistema valida y hashea la contraseña. Los errores no la incluyen.
+func (s *Servicio) hashSistema(ctx context.Context, contrasenaEntrada string) (string, error) {
+	contrasena, err := NormalizarContrasena(contrasenaEntrada)
+	if err != nil {
+		return "", err
+	}
+	hash, err := s.hasheador.Hashear(ctx, contrasena)
+	if err != nil {
+		return "", fmt.Errorf("hashear contraseña: %w", err)
+	}
+	return hash, nil
 }

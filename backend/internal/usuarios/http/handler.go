@@ -107,7 +107,7 @@ func (h *Servidor) ObtenerPerfil(ctx context.Context, req ObtenerPerfilRequestOb
 		return nil, problemaDe(err)
 	}
 	return ObtenerPerfil200JSONResponse{
-		Nick: string(p.Nick), RecetasPublicas: p.RecetasPublicas, ColeccionesPublicas: p.ColeccionesPublicas,
+		Nick: string(p.Nick), EsSistema: p.EsSistema, RecetasPublicas: p.RecetasPublicas, ColeccionesPublicas: p.ColeccionesPublicas,
 	}, nil
 }
 
@@ -150,6 +150,8 @@ func problemaDe(err error) error {
 		return phttp.NuevoProblema(http.StatusUnauthorized, usuarios.Codigo(err), "Nick o contraseña incorrectos")
 	case errors.Is(err, usuarios.ErrContrasenaIncorrecta):
 		return phttp.NuevoProblema(http.StatusForbidden, usuarios.Codigo(err), "La contraseña no es correcta")
+	case errors.Is(err, usuarios.ErrCuentaSistema):
+		return phttp.NuevoProblema(http.StatusForbidden, usuarios.Codigo(err), "La cuenta oficial no se puede eliminar")
 	case errors.Is(err, usuarios.ErrPerfilNoEncontrado):
 		return phttp.NuevoProblema(http.StatusNotFound, phttp.CodigoNoEncontrado, "No encontrado")
 	case errors.Is(err, usuarios.ErrNoAutenticado):

@@ -48,6 +48,26 @@ func TestNormalizarNick_LargoEnCaracteres(t *testing.T) {
 	}
 }
 
+// Ingreso y perfil: la cuenta de sistema se encuentra, el resto de los reservados no.
+func TestNormalizarNickExistente(t *testing.T) {
+	for _, entrada := range []string{"recetario", "@Recetario", " RECETARIO "} {
+		if n, err := NormalizarNickExistente(entrada); err != nil || n != NickSistema {
+			t.Errorf("%q = %q, %v", entrada, n, err)
+		}
+	}
+	for _, entrada := range []string{"anonimo", "@admin", "soporte", "api"} {
+		if _, err := NormalizarNickExistente(entrada); !errors.Is(err, ErrNickReservado) {
+			t.Errorf("%q: err = %v, se esperaba ErrNickReservado", entrada, err)
+		}
+	}
+	if n, err := NormalizarNickExistente("@David_93"); err != nil || n != "david_93" {
+		t.Errorf("david_93 = %q, %v", n, err)
+	}
+	if _, err := NormalizarNickExistente("juan.perez"); !errors.Is(err, ErrNickInvalido) {
+		t.Errorf("juan.perez: err = %v", err)
+	}
+}
+
 func TestNormalizarNick_Vacio(t *testing.T) {
 	for _, entrada := range []string{"", "   ", "@"} {
 		if _, err := NormalizarNick(entrada); !errors.Is(err, ErrNickCorto) {

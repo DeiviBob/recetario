@@ -9,7 +9,7 @@ afterEach(() => {
 });
 
 const YO = { id: "0193b2a4-0000-7000-8000-000000000001", nick: "david_93" };
-const PERFIL = { status: 200, cuerpo: { nick: "ana", recetasPublicas: 1, coleccionesPublicas: 1 } };
+const PERFIL = { status: 200, cuerpo: { nick: "ana", esSistema: false, recetasPublicas: 1, coleccionesPublicas: 1 } };
 const RECETAS = {
   status: 200,
   cuerpo: {
@@ -39,6 +39,7 @@ describe("/@nick", () => {
     });
     const { router } = renderizarApp("/@Ana");
     expect(await screen.findByRole("heading", { name: "@ana" })).toBeInTheDocument();
+    expect(screen.queryByText("Cuenta oficial")).not.toBeInTheDocument();
     const recetas = await screen.findByRole("list", { name: "Recetas públicas" });
     expect(within(recetas).getByRole("link", { name: /Chipa/ })).toHaveAttribute("href", "/recetas/0193f0a2-0000-7000-8000-000000000001");
     // En un perfil no hace falta la etiqueta: todo es público.
@@ -53,10 +54,21 @@ describe("/@nick", () => {
     expect(screen.getByRole("tab", { name: "Recetas (1)" })).toHaveAttribute("aria-selected", "false");
   });
 
+  it("cuenta de sistema: muestra \"Cuenta oficial\" junto al nick", async () => {
+    apiFalsa({
+      "GET /auth/yo": SIN_SESION,
+      "GET /usuarios/recetario": { status: 200, cuerpo: { nick: "recetario", esSistema: true, recetasPublicas: 1, coleccionesPublicas: 0 } },
+      "GET /usuarios/recetario/recetas": RECETAS,
+    });
+    renderizarApp("/@recetario");
+    const titulo = await screen.findByRole("heading", { name: "@recetario" });
+    expect(within(titulo.parentElement as HTMLElement).getByText("Cuenta oficial")).toBeInTheDocument();
+  });
+
   it("vacío: lo dice en cada pestaña", async () => {
     apiFalsa({
       "GET /auth/yo": SIN_SESION,
-      "GET /usuarios/ana": { status: 200, cuerpo: { nick: "ana", recetasPublicas: 0, coleccionesPublicas: 0 } },
+      "GET /usuarios/ana": { status: 200, cuerpo: { nick: "ana", esSistema: false, recetasPublicas: 0, coleccionesPublicas: 0 } },
       "GET /usuarios/ana/recetas": { status: 200, cuerpo: { recetas: [], siguienteCursor: null } },
       "GET /usuarios/ana/colecciones": { status: 200, cuerpo: { colecciones: [], siguienteCursor: null } },
     });
@@ -69,7 +81,7 @@ describe("/@nick", () => {
   it("mi propio perfil avisa que es lo que ven otras personas", async () => {
     apiFalsa({
       "GET /auth/yo": { status: 200, cuerpo: YO },
-      "GET /usuarios/david_93": { status: 200, cuerpo: { nick: YO.nick, recetasPublicas: 0, coleccionesPublicas: 0 } },
+      "GET /usuarios/david_93": { status: 200, cuerpo: { nick: YO.nick, esSistema: false, recetasPublicas: 0, coleccionesPublicas: 0 } },
       "GET /usuarios/david_93/recetas": { status: 200, cuerpo: { recetas: [], siguienteCursor: null } },
     });
     renderizarApp("/@david_93");

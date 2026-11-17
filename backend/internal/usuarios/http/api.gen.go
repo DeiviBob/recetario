@@ -48,9 +48,12 @@ type ErrorCampo struct {
 
 // PerfilPublico defines model for PerfilPublico.
 type PerfilPublico struct {
-	ColeccionesPublicas int    `json:"coleccionesPublicas"`
-	Nick                string `json:"nick"`
-	RecetasPublicas     int    `json:"recetasPublicas"`
+	ColeccionesPublicas int `json:"coleccionesPublicas"`
+
+	// EsSistema Cuenta oficial (catálogo de plantillas); el front muestra "Cuenta oficial".
+	EsSistema       bool   `json:"esSistema"`
+	Nick            string `json:"nick"`
+	RecetasPublicas int    `json:"recetasPublicas"`
 }
 
 // Problema Error en formato RFC 9457.

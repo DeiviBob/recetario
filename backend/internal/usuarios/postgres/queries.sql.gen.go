@@ -95,7 +95,7 @@ func (q *Queries) BarrerSesionesVencidas(ctx context.Context, arg BarrerSesiones
 const bloquearParaEliminar = `-- name: BloquearParaEliminar :one
 SELECT password_hash
 FROM usuarios
-WHERE id = $1 AND eliminado_en IS NULL
+WHERE id = $1 AND eliminado_en IS NULL AND NOT es_sistema
 FOR UPDATE
 `
 
@@ -109,16 +109,17 @@ func (q *Queries) BloquearParaEliminar(ctx context.Context, id uuid.UUID) (pgtyp
 }
 
 const bloquearVigente = `-- name: BloquearVigente :one
-SELECT id FROM usuarios WHERE id = $1 AND eliminado_en IS NULL FOR NO KEY UPDATE
+SELECT tope_recetas FROM usuarios WHERE id = $1 AND eliminado_en IS NULL FOR NO KEY UPDATE
 `
 
 // Para las altas de recetas (tope por usuario y carrera con el borrado): serializa las
 // altas del usuario y espera a un borrado en curso; después de esperarlo no encuentra fila.
-func (q *Queries) BloquearVigente(ctx context.Context, id uuid.UUID) (uuid.UUID, error) {
+// Devuelve el tope de recetas de la cuenta (NULL = sin tope, solo cuentas de sistema).
+func (q *Queries) BloquearVigente(ctx context.Context, id uuid.UUID) (pgtype.Int4, error) {
 	row := q.db.QueryRow(ctx, bloquearVigente, id)
-	var id_2 uuid.UUID
-	err := row.Scan(&id_2)
-	return id_2, err
+	var tope_recetas pgtype.Int4
+	err := row.Scan(&tope_recetas)
+	return tope_recetas, err
 }
 
 const borrarSesion = `-- name: BorrarSesion :exec
@@ -156,6 +157,24 @@ type BorrarSesionesVencidasParams struct {
 func (q *Queries) BorrarSesionesVencidas(ctx context.Context, arg BorrarSesionesVencidasParams) error {
 	_, err := q.db.Exec(ctx, borrarSesionesVencidas, arg.UsuarioID, arg.Ahora)
 	return err
+}
+
+const cambiarHashSistema = `-- name: CambiarHashSistema :one
+UPDATE usuarios SET password_hash = $2
+WHERE nick = $1 AND es_sistema AND eliminado_en IS NULL
+RETURNING id
+`
+
+type CambiarHashSistemaParams struct {
+	Nick         string
+	PasswordHash pgtype.Text
+}
+
+func (q *Queries) CambiarHashSistema(ctx context.Context, arg CambiarHashSistemaParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, cambiarHashSistema, arg.Nick, arg.PasswordHash)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
 }
 
 const crearSesion = `-- name: CrearSesion :exec
@@ -202,6 +221,48 @@ func (q *Queries) CrearUsuario(ctx context.Context, arg CrearUsuarioParams) erro
 	return err
 }
 
+const crearUsuarioSistema = `-- name: CrearUsuarioSistema :exec
+INSERT INTO usuarios (id, nick, password_hash, creado_en, es_sistema, tope_recetas)
+VALUES ($1, $2, $3, $4, true, NULL)
+`
+
+type CrearUsuarioSistemaParams struct {
+	ID           uuid.UUID
+	Nick         string
+	PasswordHash pgtype.Text
+	CreadoEn     time.Time
+}
+
+// Cuenta de sistema (cmd/cuenta-sistema, ARQUITECTURA §13.38): sin tope de recetas.
+func (q *Queries) CrearUsuarioSistema(ctx context.Context, arg CrearUsuarioSistemaParams) error {
+	_, err := q.db.Exec(ctx, crearUsuarioSistema,
+		arg.ID,
+		arg.Nick,
+		arg.PasswordHash,
+		arg.CreadoEn,
+	)
+	return err
+}
+
+const estadoDeNick = `-- name: EstadoDeNick :one
+SELECT es_sistema, (eliminado_en IS NOT NULL)::boolean AS eliminado
+FROM usuarios
+WHERE nick = $1
+`
+
+type EstadoDeNickRow struct {
+	EsSistema bool
+	Eliminado bool
+}
+
+// Incluye cuentas eliminadas: el nick de una cuenta eliminada no se libera.
+func (q *Queries) EstadoDeNick(ctx context.Context, nick string) (EstadoDeNickRow, error) {
+	row := q.db.QueryRow(ctx, estadoDeNick, nick)
+	var i EstadoDeNickRow
+	err := row.Scan(&i.EsSistema, &i.Eliminado)
+	return i, err
+}
+
 const fijarPlazoBloqueo = `-- name: FijarPlazoBloqueo :exec
 SELECT set_config('lock_timeout', $1::text, true)
 `
@@ -213,18 +274,23 @@ func (q *Queries) FijarPlazoBloqueo(ctx context.Context, plazo string) error {
 }
 
 const hashPorID = `-- name: HashPorID :one
-SELECT password_hash
+SELECT password_hash, es_sistema
 FROM usuarios
 WHERE id = $1 AND eliminado_en IS NULL
 `
 
+type HashPorIDRow struct {
+	PasswordHash pgtype.Text
+	EsSistema    bool
+}
+
 // Borrado de cuenta (ARQUITECTURA §9): el hash para verificar la contraseña antes de
 // abrir la transacción (argon2 no corre con bloqueos tomados).
-func (q *Queries) HashPorID(ctx context.Context, id uuid.UUID) (pgtype.Text, error) {
+func (q *Queries) HashPorID(ctx context.Context, id uuid.UUID) (HashPorIDRow, error) {
 	row := q.db.QueryRow(ctx, hashPorID, id)
-	var password_hash pgtype.Text
-	err := row.Scan(&password_hash)
-	return password_hash, err
+	var i HashPorIDRow
+	err := row.Scan(&i.PasswordHash, &i.EsSistema)
+	return i, err
 }
 
 const marcarEliminado = `-- name: MarcarEliminado :exec
@@ -316,7 +382,7 @@ func (q *Queries) UsuarioPorID(ctx context.Context, id uuid.UUID) (UsuarioPorIDR
 }
 
 const usuarioPorNick = `-- name: UsuarioPorNick :one
-SELECT id, nick, password_hash
+SELECT id, nick, password_hash, es_sistema
 FROM usuarios
 WHERE nick = $1 AND eliminado_en IS NULL
 `
@@ -325,12 +391,18 @@ type UsuarioPorNickRow struct {
 	ID           uuid.UUID
 	Nick         string
 	PasswordHash pgtype.Text
+	EsSistema    bool
 }
 
 // Para ingresar: solo cuentas vigentes. La unique de nick hace de índice.
 func (q *Queries) UsuarioPorNick(ctx context.Context, nick string) (UsuarioPorNickRow, error) {
 	row := q.db.QueryRow(ctx, usuarioPorNick, nick)
 	var i UsuarioPorNickRow
-	err := row.Scan(&i.ID, &i.Nick, &i.PasswordHash)
+	err := row.Scan(
+		&i.ID,
+		&i.Nick,
+		&i.PasswordHash,
+		&i.EsSistema,
+	)
 	return i, err
 }

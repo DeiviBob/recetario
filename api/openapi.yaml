@@ -528,7 +528,9 @@ paths:
         "401":
           $ref: "#/components/responses/NoAutorizado"
         "403":
-          description: "`contrasena_incorrecta` (la sesión sigue valiendo)."
+          description: >-
+            `contrasena_incorrecta` (la sesión sigue valiendo) o `cuenta_sistema` (la cuenta
+            oficial no se puede eliminar; no se verifica la contraseña ni se toca nada).
           content:
             application/problem+json:
               schema:
@@ -1737,10 +1739,13 @@ components:
 
     PerfilPublico:
       type: object
-      required: [nick, recetasPublicas, coleccionesPublicas]
+      required: [nick, esSistema, recetasPublicas, coleccionesPublicas]
       properties:
         nick:
           type: string
+        esSistema:
+          type: boolean
+          description: Cuenta oficial (catálogo de plantillas); el front muestra "Cuenta oficial".
         recetasPublicas:
           type: integer
         coleccionesPublicas:

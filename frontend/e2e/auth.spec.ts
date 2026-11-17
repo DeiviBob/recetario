@@ -69,6 +69,12 @@ test("nick repetido y reservado", async ({ page }) => {
   await page.getByRole("button", { name: "Crear cuenta" }).click();
   await expect(page.getByText("Ese nick ya está en uso. Elegí otro.")).toBeVisible();
 
+  // La cuenta de sistema existe pero no se registra desde la web (ARQUITECTURA §13.38).
+  await page.getByLabel("Nick").fill("@Recetario");
+  await page.getByRole("button", { name: "Crear cuenta" }).click();
+  await expect(page.getByText("Ese nick está reservado. Elegí otro.")).toBeVisible();
+  await expect(page.getByText("Ese nick ya está en uso. Elegí otro.")).not.toBeVisible();
+
   await page.getByLabel("Nick").fill("@anonimo");
   await page.getByRole("button", { name: "Crear cuenta" }).click();
   await expect(page.getByText("Ese nick está reservado. Elegí otro.")).toBeVisible();

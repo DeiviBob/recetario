@@ -79,6 +79,11 @@
       "error": "nick_reservado"
     },
     {
+      "nombre": "@Recetario (cuenta de sistema)",
+      "entrada": "@Recetario",
+      "error": "nick_reservado"
+    },
+    {
       "nombre": "'yo' es corto antes que reservado",
       "entrada": "yo",
       "error": "nick_corto"

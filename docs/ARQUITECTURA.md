@@ -67,7 +67,11 @@ usuarios (
                 CHECK (nick ~ '^[a-z0-9_]{3,30}$'),
   password_hash text NULL,                   -- NULL = no puede ingresar (anónimo / eliminado)
   creado_en     timestamptz NOT NULL,
-  eliminado_en  timestamptz NULL
+  eliminado_en  timestamptz NULL,
+  es_sistema    boolean NOT NULL DEFAULT false, -- cuenta oficial (@recetario, §13.38): no se borra
+  tope_recetas  int NULL DEFAULT 5000,       -- tope de recetas vigentes (§5); NULL = sin tope
+                CHECK (tope_recetas IS NULL OR tope_recetas > 0),
+                CHECK (tope_recetas IS NOT NULL OR es_sistema)  -- solo la de sistema puede no tener
 )
 -- índice trigram en nick para buscar usuarios: GIN (nick gin_trgm_ops) WHERE eliminado_en IS NULL
 -- fila fija: id = 00000000-0000-7000-8000-000000000000, nick = 'anonimo' (en migración)
@@ -167,7 +171,25 @@ evita joins y escrituras de N filas por guardado. Lo que se necesita buscar
 
 - **Registro**: `nick` + `contraseña`. El nick se ingresa con o sin `@`, se guarda
   sin `@` y en minúsculas, regex `^[a-z0-9_]{3,30}$`. Reservados: `anonimo`,
-  `admin`, `soporte`, `api`, `yo` (lista en código). Se muestra siempre como `@nick`.
+  `admin`, `soporte`, `api`, `yo`, `recetario` (lista en código, también en
+  `shared/reglas/nick.ts`). Se muestra siempre como `@nick`.
+- **Cuenta de sistema `@recetario`** (§13.38): `recetario` está reservado **solo para el
+  registro**. La cuenta existe, ingresa y tiene perfil: el ingreso y el perfil normalizan con
+  `NormalizarNickExistente`, que acepta `NickSistema` (y sigue rechazando `anonimo` y el resto).
+  La crea `make cuenta-sistema` (`cmd/cuenta-sistema`, usa el servicio de usuarios):
+  - si `@recetario` no existe, la crea con `es_sistema = true` y `tope_recetas = NULL`, genera
+    una contraseña y la imprime **una sola vez** por stdout con el aviso de que no se vuelve a
+    mostrar. Si ya existe (también si otra corrida la creó al mismo tiempo), no cambia nada y no
+    imprime ninguna contraseña (solo una línea en stderr). Si el nick lo tiene una cuenta común
+    o eliminada, falla;
+  - `make cuenta-sistema rotar=1` (`--rotar`): contraseña nueva, impresa una vez, y en la misma
+    transacción cierra todas las sesiones de la cuenta;
+  - la contraseña (`usuarios.GenerarContrasena`): 12 caracteres con `crypto/rand`, al menos una
+    mayúscula, una minúscula, un dígito y un signo (uno de cada clase y el resto del conjunto
+    unido, cada elección con `rand.Int`, sin sesgo de módulo) mezclados con Fisher–Yates
+    (`rand.Int` también). Sin `0 O o 1 l I L`, y signos solo de `%+,-.:=@_`: nada de comillas,
+    espacio, `\` ni lo que el shell interpreta sin comillas (`! $ & # ~ ; | ^ * ( )`…). No se
+    loguea ni se guarda: en la base queda solo el hash argon2id.
 - **Contraseña**: mínimo 8, máximo 128 **caracteres** (code points, después de
   normalizar a NFC: la misma "ñ" llega precompuesta o descompuesta según el
   teclado), sin reglas de composición. Hash argon2id (m=64 MiB, t=3, p=2;
@@ -234,8 +256,11 @@ evita joins y escrituras de N filas por guardado. Lo que se necesita buscar
 **Pipeline de guardado** (crear y editar, todo en el servicio):
 
 1. Autorización: crear → cualquier usuario con la cuenta vigente, hasta **5000 recetas
-   vigentes** (privadas y públicas; `422 demasiadas_recetas` en `recetas`, §13.30). El alta
-   bloquea la fila del usuario (`FOR NO KEY UPDATE`, vía `usuarios.BloquearVigente`) para
+   vigentes** (privadas y públicas; `422 demasiadas_recetas` en `recetas`, §13.30). El tope es
+   el de la cuenta (`usuarios.tope_recetas`, por defecto 5000), que devuelve el mismo
+   `usuarios.BloquearVigente` que bloquea la fila; con `NULL` (solo la cuenta de sistema,
+   §13.38) no se cuenta. Crear y copiar pasan por el mismo `bloquearAlta`. El alta
+   bloquea la fila del usuario (`FOR NO KEY UPDATE`) para
    que dos altas a la vez no pasen el tope y para esperar a un borrado de cuenta en curso;
    editar → solo dueño (R12).
 2. Normalizar: tags (§3 del spec), cantidades (`"½"`, `"1/2"`, `"1,5"` → número;
@@ -541,8 +566,10 @@ Flujo en la UI: Cuenta → "Eliminar mi cuenta" → pregunta
 `DELETE /usuarios/yo` con `{ contrasena, conservarPublicas }` (los dos obligatorios: si falta
 `conservarPublicas` → `400`, no se toma como `false`).
 
-**Antes de la transacción**: sesión (401), límite (§4, 429) y contraseña con argon2
-(`403 contrasena_incorrecta`: la sesión sigue valiendo). argon2 no corre con filas bloqueadas.
+**Antes de la transacción**: sesión (401), cuenta de sistema (`403 cuenta_sistema`, §13.38: no
+gasta intentos, no verifica la contraseña y no toca nada), límite (§4, 429) y contraseña con
+argon2 (`403 contrasena_incorrecta`: la sesión sigue valiendo). argon2 no corre con filas
+bloqueadas. Dentro, el `FOR UPDATE` del paso 1 filtra también `NOT es_sistema` (defensa).
 
 **En una transacción** (`lock_timeout` 3 s), con un orden de bloqueo fijo: usuario → recetas
 (por id) → media → colecciones → usuario → sesiones.
@@ -577,7 +604,8 @@ al borrado y responde 401. Una foto subida en ese instante queda huérfana (limp
 
 **Tiempo**: 5000 recetas (el tope) en ~130 ms en el test y ~330 ms sobre la base de carga de 2M
 (anonimizar 2500 públicas es lo más caro: escribe los GIN). El usuario real con más recetas de la
-carga (503): ~50 ms.
+carga (503): ~50 ms. La cuenta de sistema no tiene tope pero no se puede borrar, así que este
+tiempo sigue acotado para toda cuenta que se puede borrar.
 
 Reglas de visualización: cualquier autor eliminado se muestra como `@anonimo` (texto, sin enlace:
 `/@anonimo` es 404). El nick de un usuario eliminado **nunca se libera** (evita suplantaciones).
@@ -774,7 +802,8 @@ Editor:
 30. **Tope de 5000 recetas vigentes por usuario** (privadas y públicas; las borradas no cuentan):
     `422 demasiadas_recetas` en el campo `recetas`. El spec no fija uno; acota lo que bloquea y
     escribe el borrado de cuenta (< 4 s como criterio). `make seed` genera hasta 600. Decisión
-    confirmada en la Fase 7.
+    confirmada en la Fase 7. Desde la cuenta de sistema (§13.38) es por cuenta:
+    `usuarios.tope_recetas`, por defecto 5000.
 31. **Borrar la cuenta falla entero o no falla**: cualquier error dentro de la transacción
     (incluido `lock_timeout`) → rollback y `503 tiempo_agotado`. Decisión confirmada en la Fase 7.
 32. **R15 siempre**: `basada_en_usuario_id` pasa a `@anonimo` con "Sí" y con "No" (§9 decía solo
@@ -800,6 +829,14 @@ Editor:
     autor queda (§13.15). El autor recibe los ids reales (los necesita para editar, §13.14). Así la
     respuesta no lleva el id de una receta que no se ve, como `basadaEn` (§13.4) y las colecciones
     (§13.29). El id de reemplazo es versión 0: nunca es una receta. Decisión confirmada en la Fase 9.
+
+38. **Cuenta de sistema `@recetario`** (catálogo de plantillas; el spec no la prevé):
+    `usuarios.es_sistema` y `usuarios.tope_recetas` (migración 00015). Sin tope de recetas
+    (`tope_recetas = NULL`, que un `CHECK` solo permite con `es_sistema`); `DELETE /usuarios/yo`
+    → `403 cuenta_sistema` sin tocar nada; el perfil público agrega `esSistema` y el front muestra
+    "Cuenta oficial" junto al nick; `recetario` está reservado para el registro web pero puede
+    ingresar. Se crea y se rota su contraseña con `make cuenta-sistema` (§4). Sus recetas se
+    cargan con los endpoints de siempre y cumplen todas las demás reglas (R1–R15).
 
 ## 14. Pendientes / a decidir más adelante
 

@@ -31,7 +31,7 @@ func TestPerfil(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%q: %v", entrada, err)
 		}
-		if string(p.Nick) != nick || p.RecetasPublicas != 3 || p.ColeccionesPublicas != 1 {
+		if string(p.Nick) != nick || p.EsSistema || p.RecetasPublicas != 3 || p.ColeccionesPublicas != 1 {
 			t.Errorf("%q: perfil = %+v", entrada, p)
 		}
 		id, ok, err := e.svc.IDPublicoDeNick(ctx, entrada)

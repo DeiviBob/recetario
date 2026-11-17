@@ -26,7 +26,7 @@ OAPI_CONFIGS := $(wildcard backend/oapi-codegen/*.yaml)
 
 .PHONY: help setup db-up db-down migrate migrate-down migration gen back front \
         test test-back test-front test-e2e test-e2e-estres lint lint-back lint-front auditar seed \
-        carga carga-migrar carga-k6
+        carga carga-migrar carga-k6 cuenta-sistema
 
 help: ## Lista los comandos
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-16s %s\n", $$1, $$2}'
@@ -64,6 +64,9 @@ back: ## Corre la API en :8080
 
 front: ## Corre Vite en :5173 (proxy /api → :8080)
 	cd frontend && npm run dev
+
+cuenta-sistema: ## Crea la cuenta oficial @recetario e imprime su contraseña UNA vez (rotar=1: contraseña nueva y cierra sus sesiones)
+	cd backend && go run ./cmd/cuenta-sistema $(if $(rotar),--rotar)
 
 test: test-back test-front test-e2e ## Tests de back (necesita Docker) y front (Vitest + Playwright)
 

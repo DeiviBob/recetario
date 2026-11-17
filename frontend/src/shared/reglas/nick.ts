@@ -6,7 +6,9 @@ import { largoEnCaracteres } from "./texto";
 export const NICK_LARGO_MIN = 3;
 export const NICK_LARGO_MAX = 30;
 
-const RESERVADOS = new Set(["anonimo", "admin", "soporte", "api", "yo"]);
+// "recetario" es la cuenta de sistema: existe y puede ingresar, pero no se registra
+// (ARQUITECTURA §13.38). Esta regla solo se usa en el registro.
+const RESERVADOS = new Set(["anonimo", "admin", "soporte", "api", "yo", "recetario"]);
 const PATRON = /^[a-z0-9_]+$/;
 
 export type ErrorNick = "nick_corto" | "nick_largo" | "nick_invalido" | "nick_reservado";

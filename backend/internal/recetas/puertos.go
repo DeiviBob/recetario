@@ -142,5 +142,6 @@ type Autores interface {
 	IDPublicoDeNick(ctx context.Context, nick string) (id uuid.UUID, ok bool, err error)
 	// BloquearVigente bloquea la cuenta en la transacción del contexto (serializa las
 	// altas del usuario y espera a un borrado de cuenta en curso). false = eliminada.
-	BloquearVigente(ctx context.Context, usuarioID uuid.UUID) (bool, error)
+	// tope es el tope de recetas vigentes de la cuenta; nil = sin tope (cuenta de sistema).
+	BloquearVigente(ctx context.Context, usuarioID uuid.UUID) (vigente bool, tope *int, err error)
 }

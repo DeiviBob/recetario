@@ -19,6 +19,8 @@ var ErrNoEncontrado = errors.New("no encontrado")
 type Cuenta struct {
 	Usuario
 	PasswordHash string
+	// EsSistema = cuenta oficial (ARQUITECTURA §13.38): no se borra.
+	EsSistema bool
 }
 
 // Autor es el nick de un usuario y si su cuenta está eliminada.
@@ -63,17 +65,30 @@ type Repositorio interface {
 
 	// EnTx corre fn en una transacción (el pgx.Tx viaja en el contexto).
 	EnTx(ctx context.Context, fn func(ctx context.Context) error) error
-	// HashPorID devuelve el hash de una cuenta vigente ("" si no tiene). ErrNoEncontrado si no existe o está eliminada.
-	HashPorID(ctx context.Context, id uuid.UUID) (string, error)
+	// HashPorID devuelve el hash de una cuenta vigente ("" si no tiene) y si es de sistema.
+	// ErrNoEncontrado si no existe o está eliminada.
+	HashPorID(ctx context.Context, id uuid.UUID) (hash string, esSistema bool, err error)
 	// BloquearParaEliminar fija el lock_timeout de la transacción y bloquea la cuenta
-	// (FOR UPDATE). Devuelve su hash; ErrNoEncontrado si ya está eliminada.
+	// (FOR UPDATE). Devuelve su hash; ErrNoEncontrado si ya está eliminada o es de sistema.
 	BloquearParaEliminar(ctx context.Context, id uuid.UUID, plazo time.Duration) (string, error)
 	// MarcarEliminado pone eliminado_en y borra el hash (no puede volver a ingresar).
 	MarcarEliminado(ctx context.Context, id uuid.UUID, ahora time.Time) error
 	// BorrarSesionesDe borra todas las sesiones del usuario.
 	BorrarSesionesDe(ctx context.Context, usuarioID uuid.UUID) error
-	// BloquearVigente bloquea la cuenta (FOR NO KEY UPDATE) si no está eliminada; false si lo está.
-	BloquearVigente(ctx context.Context, id uuid.UUID) (bool, error)
+	// BloquearVigente bloquea la cuenta (FOR NO KEY UPDATE) si no está eliminada; false si lo
+	// está. tope es su tope de recetas (nil = sin tope).
+	BloquearVigente(ctx context.Context, id uuid.UUID) (vigente bool, tope *int, err error)
+
+	// Cuenta de sistema (cmd/cuenta-sistema, ARQUITECTURA §13.38).
+
+	// CrearUsuarioSistema crea la cuenta con es_sistema y sin tope. ErrNickTomado si el nick existe.
+	CrearUsuarioSistema(ctx context.Context, u Usuario, passwordHash string, creado time.Time) error
+	// EstadoDeNick dice si la cuenta del nick es de sistema y si está eliminada (incluye
+	// eliminadas). ErrNoEncontrado si no existe.
+	EstadoDeNick(ctx context.Context, nick Nick) (esSistema, eliminado bool, err error)
+	// CambiarHashSistema cambia el hash de la cuenta de sistema vigente del nick y devuelve
+	// su id. ErrNoEncontrado si no hay una.
+	CambiarHashSistema(ctx context.Context, nick Nick, passwordHash string) (uuid.UUID, error)
 }
 
 // RecetasDeCuenta es lo que el borrado de cuenta necesita de recetas (lo implementa

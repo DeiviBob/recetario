@@ -88,4 +88,6 @@ type Usuario struct {
 	PasswordHash pgtype.Text
 	CreadoEn     pgtype.Timestamptz
 	EliminadoEn  pgtype.Timestamptz
+	EsSistema    bool
+	TopeRecetas  pgtype.Int4
 }

@@ -99,6 +99,7 @@ describe("/cuenta: eliminar la cuenta", () => {
   it.each([
     ["503 tiempo_agotado", problema(503, "tiempo_agotado"), "No pudimos eliminar tu cuenta, probá de nuevo."],
     ["429", problema(429, "demasiados_intentos"), "Hiciste muchos intentos. Esperá un rato y probá de nuevo."],
+    ["403 cuenta_sistema", problema(403, "cuenta_sistema"), "Esta es una cuenta oficial: no se puede eliminar."],
     ["500", problema(500, "error_interno"), "No pudimos eliminar tu cuenta, probá de nuevo."],
   ])("%s: muestra el error, sigue con sesión y se puede reintentar", async (_, respuesta, mensaje) => {
     apiFalsa({ "GET /auth/yo": CON_SESION, "DELETE /usuarios/yo": respuesta });

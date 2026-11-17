@@ -4,7 +4,7 @@ VALUES ($1, $2, $3, $4);
 
 -- Para ingresar: solo cuentas vigentes. La unique de nick hace de índice.
 -- name: UsuarioPorNick :one
-SELECT id, nick, password_hash
+SELECT id, nick, password_hash, es_sistema
 FROM usuarios
 WHERE nick = $1 AND eliminado_en IS NULL;
 
@@ -71,7 +71,7 @@ WHERE token_hash = ANY (ARRAY(
 -- Borrado de cuenta (ARQUITECTURA §9): el hash para verificar la contraseña antes de
 -- abrir la transacción (argon2 no corre con bloqueos tomados).
 -- name: HashPorID :one
-SELECT password_hash
+SELECT password_hash, es_sistema
 FROM usuarios
 WHERE id = $1 AND eliminado_en IS NULL;
 
@@ -84,7 +84,7 @@ SELECT set_config('lock_timeout', sqlc.arg(plazo)::text, true);
 -- name: BloquearParaEliminar :one
 SELECT password_hash
 FROM usuarios
-WHERE id = $1 AND eliminado_en IS NULL
+WHERE id = $1 AND eliminado_en IS NULL AND NOT es_sistema
 FOR UPDATE;
 
 -- name: MarcarEliminado :exec
@@ -97,5 +97,22 @@ DELETE FROM sesiones WHERE usuario_id = $1;
 
 -- Para las altas de recetas (tope por usuario y carrera con el borrado): serializa las
 -- altas del usuario y espera a un borrado en curso; después de esperarlo no encuentra fila.
+-- Devuelve el tope de recetas de la cuenta (NULL = sin tope, solo cuentas de sistema).
 -- name: BloquearVigente :one
-SELECT id FROM usuarios WHERE id = $1 AND eliminado_en IS NULL FOR NO KEY UPDATE;
+SELECT tope_recetas FROM usuarios WHERE id = $1 AND eliminado_en IS NULL FOR NO KEY UPDATE;
+
+-- Cuenta de sistema (cmd/cuenta-sistema, ARQUITECTURA §13.38): sin tope de recetas.
+-- name: CrearUsuarioSistema :exec
+INSERT INTO usuarios (id, nick, password_hash, creado_en, es_sistema, tope_recetas)
+VALUES ($1, $2, $3, $4, true, NULL);
+
+-- Incluye cuentas eliminadas: el nick de una cuenta eliminada no se libera.
+-- name: EstadoDeNick :one
+SELECT es_sistema, (eliminado_en IS NOT NULL)::boolean AS eliminado
+FROM usuarios
+WHERE nick = $1;
+
+-- name: CambiarHashSistema :one
+UPDATE usuarios SET password_hash = $2
+WHERE nick = $1 AND es_sistema AND eliminado_en IS NULL
+RETURNING id;

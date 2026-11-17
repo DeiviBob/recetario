@@ -981,6 +981,8 @@ export interface components {
         };
         PerfilPublico: {
             nick: string;
+            /** @description Cuenta oficial (catálogo de plantillas); el front muestra "Cuenta oficial". */
+            esSistema: boolean;
             recetasPublicas: number;
             coleccionesPublicas: number;
         };
@@ -1645,7 +1647,7 @@ export interface operations {
             };
             400: components["responses"]["SolicitudInvalida"];
             401: components["responses"]["NoAutorizado"];
-            /** @description `contrasena_incorrecta` (la sesión sigue valiendo). */
+            /** @description `contrasena_incorrecta` (la sesión sigue valiendo) o `cuenta_sistema` (la cuenta oficial no se puede eliminar; no se verifica la contraseña ni se toca nada). */
             403: {
                 headers: {
                     [name: string]: unknown;

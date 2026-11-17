@@ -1,9 +1,14 @@
 package migrations_test
 
 import (
+	"errors"
+	"fmt"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgconn"
+
 	"recetario/internal/plataforma/db/testdb"
+	"recetario/internal/recetas"
 )
 
 func TestMigracionInicial(t *testing.T) {
@@ -70,3 +75,52 @@ func TestMigracionInicial(t *testing.T) {
 		t.Log(def)
 	})
 }
+
+// 00015: tope de recetas por cuenta y cuenta de sistema (ARQUITECTURA §13.38).
+func TestMigracionCuentaSistema(t *testing.T) {
+	pool := testdb.Pool(t)
+	ctx := t.Context()
+
+	t.Run("una cuenta nueva no es de sistema y tiene el tope por defecto", func(t *testing.T) {
+		var esSistema bool
+		var tope *int
+		err := pool.QueryRow(ctx, `INSERT INTO usuarios (id, nick) VALUES ('019a0000-0000-7000-8000-000000000010', 'normal')
+			RETURNING es_sistema, tope_recetas`).Scan(&esSistema, &tope)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if esSistema || tope == nil || *tope != recetas.RecetasPorUsuarioMax {
+			t.Errorf("es_sistema=%v tope=%v, se esperaba false y %d", esSistema, tope, recetas.RecetasPorUsuarioMax)
+		}
+	})
+
+	casos := []struct {
+		nombre    string
+		esSistema bool
+		tope      *int
+		acepta    bool
+	}{
+		{"normal sin tope", false, nil, false},
+		{"tope cero", false, ptr(0), false},
+		{"tope negativo en sistema", true, ptr(-1), false},
+		{"sistema sin tope", true, nil, true},
+		{"sistema con tope", true, ptr(10), true},
+		{"normal con otro tope", false, ptr(10), true},
+	}
+	for i, c := range casos {
+		t.Run(c.nombre, func(t *testing.T) {
+			_, err := pool.Exec(ctx, `INSERT INTO usuarios (id, nick, es_sistema, tope_recetas) VALUES ($1, $2, $3, $4)`,
+				fmt.Sprintf("019a0000-0000-7000-8000-0000000001%02d", i), fmt.Sprintf("check_%d", i), c.esSistema, c.tope)
+			var pgErr *pgconn.PgError
+			violaCheck := errors.As(err, &pgErr) && pgErr.Code == "23514"
+			switch {
+			case c.acepta && err != nil:
+				t.Errorf("se rechazó: %v", err)
+			case !c.acepta && !violaCheck:
+				t.Errorf("se esperaba violar un CHECK, vino %v", err)
+			}
+		})
+	}
+}
+
+func ptr(n int) *int { return &n }

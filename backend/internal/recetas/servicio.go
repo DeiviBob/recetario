@@ -142,8 +142,10 @@ func (s *Servicio) ahora() time.Time {
 	return s.reloj().UTC().Truncate(time.Microsecond)
 }
 
-// RecetasPorUsuarioMax es el tope de recetas vigentes (privadas y públicas) por usuario
-// (ARQUITECTURA §5 y §13.30): acota lo que bloquea y escribe el borrado de cuenta.
+// RecetasPorUsuarioMax es el tope por defecto de recetas vigentes (privadas y públicas)
+// por usuario (ARQUITECTURA §5 y §13.30): acota lo que bloquea y escribe el borrado de
+// cuenta. El que vale es usuarios.tope_recetas (DEFAULT 5000 en la migración 00015, que
+// un test compara con esta constante); la cuenta de sistema no tiene (§13.38).
 const RecetasPorUsuarioMax = 5000
 
 // AnonimizarOEliminarDe es la parte de recetas del borrado de cuenta (ARQUITECTURA §9),
@@ -205,18 +207,21 @@ func (s *Servicio) Crear(ctx context.Context, usuario uuid.UUID, autenticado boo
 // curso: después de esperarlo, la cuenta ya no está vigente. Es lo primero que bloquea
 // un alta, como el borrado (usuario → recetas → media, §9).
 func (s *Servicio) bloquearAlta(ctx context.Context, usuario uuid.UUID) error {
-	vigente, err := s.autores.BloquearVigente(ctx, usuario)
+	vigente, tope, err := s.autores.BloquearVigente(ctx, usuario)
 	if err != nil {
 		return err
 	}
 	if !vigente {
 		return ErrNoAutenticado
 	}
-	n, err := s.repo.ContarVigentesDe(ctx, usuario, RecetasPorUsuarioMax)
+	if tope == nil {
+		return nil // cuenta de sistema: sin tope, no se cuenta
+	}
+	n, err := s.repo.ContarVigentesDe(ctx, usuario, *tope)
 	if err != nil {
 		return err
 	}
-	if n >= RecetasPorUsuarioMax {
+	if n >= *tope {
 		return &ErrorValidacion{Campos: []CampoInvalido{{Campo: "recetas", Err: ErrDemasiadasRecetas}}}
 	}
 	return nil

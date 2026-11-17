@@ -554,8 +554,11 @@ func TestColumnasDeBusqueda(t *testing.T) {
 }
 
 // BloquearVigente: los usuarios de estos tests nunca se eliminan (el borrado de cuenta
-// se prueba con los módulos reales en cmd/server).
-func (a *autores) BloquearVigente(context.Context, uuid.UUID) (bool, error) { return true, nil }
+// se prueba con los módulos reales en cmd/server) y tienen el tope por defecto.
+func (a *autores) BloquearVigente(context.Context, uuid.UUID) (bool, *int, error) {
+	tope := recetas.RecetasPorUsuarioMax
+	return true, &tope, nil
+}
 
 // TransferirA y LiberarDe son del borrado de cuenta (se prueban con media real en cmd/server).
 func (f *fotosFalsas) TransferirA(context.Context, []uuid.UUID, uuid.UUID) error { return nil }
