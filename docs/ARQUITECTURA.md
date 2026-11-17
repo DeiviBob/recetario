@@ -36,7 +36,7 @@ Go API ── usuarios ─ recetas ─ colecciones ─ busqueda ─ media
 | `recetas` | CRUD, validación R1–R14, tags, referencias, escalado, copias, recetas públicas del perfil | `PuedeVerReceta(ctx, viewer, id)`; `ResumenesVisibles(ctx, viewer, ids)`; `ContarPublicasDe(ctx, id)` |
 | `colecciones` | colecciones personales, orden, visibilidad, colecciones públicas del perfil | `ContarPublicasDe(ctx, id)` |
 | `busqueda` | búsqueda en mis recetas y en públicas, sugerencia de tags | — (lee tablas de recetas vía su propio repositorio de solo lectura) |
-| `media` | subida, redimensionado, entrega con control de visibilidad | `Asociar(ctx, mediaIds, recetaId)` |
+| `media` | subida, redimensionado, entrega con control de visibilidad | `Asociar(ctx, mediaIds, recetaId)`; `Duplicar(ctx, usuario, recetaOrigen, mediaIds)` (copias, Fase 8) |
 
 Borrado de cuenta (§9) es un caso de uso de `usuarios` que llama a
 `recetas.AnonimizarOEliminarDe(usuarioId, conservarPublicas, anonimo)` (que a su vez mueve o
@@ -342,10 +342,35 @@ hace que en colecciones y referencias de otros aparezca "no disponible". Si la u
 recetas **de otras personas** y no viene `?confirmar=true` → el mismo `409 receta_en_uso`
 (§13.16). Orden: dueño → visibilidad válida → `version` (409 `conflicto_version`) → en uso.
 
-**Copia** (`basadaEn`): `POST /recetas/{id}/copias` crea una receta privada del
-usuario actual con el contenido de la original (si es visible) y
-`basadaEn = {recetaId, usuarioId}`. Las fotos se copian por referencia a media
-(nuevo registro de media apuntando a las mismas claves).
+**Copia** (`basadaEn`, Fase 8): `POST /recetas/{id}/copias` (sin cuerpo) crea una receta
+privada del usuario actual con el contenido de la receta `id` y
+`basadaEn = {recetaId: id, usuarioId: su autor}`. Reglas:
+- Se puede copiar cualquier receta que quien copia ve: propia (también privada) o pública.
+  Privada ajena, borrada o inexistente → `404`, como la lectura. Sin sesión → `401`. Cuenta
+  con el tope → `422 demasiadas_recetas` en `recetas` (§13.30). El front ofrece el botón
+  "Guardar una copia" solo en las públicas ajenas (§13.35).
+- `basadaEn` apunta a la receta copiada (la inmediata): una copia de una copia apunta a la
+  copia (§13.34).
+- Se copian nombre (igual), porciones, ingredientes, pasos y observaciones (con sus ids de
+  ítem), tags y fotos (orden y descripción). La copia es privada, `version` 1, fechas de ahora.
+  No se copian la visibilidad, las colecciones ni "Usada en".
+- Las referencias `[[id|texto]]` a recetas que quien copia no ve pasan a texto común
+  (`QuitarReferencias`, §13.33); las visibles quedan y pasan por la validación de siempre.
+- Las fotos: `media.Duplicar` crea una fila nueva de media por foto (de quien copia, sin
+  receta, con las **mismas claves** de archivo) y el guardado las asocia a la copia como
+  siempre. Cada fila se sirve con la visibilidad de su receta (R9).
+- En una transacción, con el orden de bloqueos del borrado de cuenta (§9): la cuenta de
+  quien copia (`BloquearVigente` + tope), después la original `FOR SHARE` (una edición, un
+  cambio de visibilidad o un borrado esperan: sus fotos no cambian a mitad de la copia) y
+  después la media. Al revés, copiar una propia mientras se borra la cuenta era un deadlock
+  (test de concurrencia en `cmd/server/copias_test.go`).
+
+**"Basada en"**: la lectura trae `basadaEnResuelta` (`null` si no es copia). Si quien mira ve
+la original: `{disponible: true, nombre, autor: {nick}}` ("Basada en *Chipa* de @ana";
+`@anonimo` sin enlace) y `basadaEn` con los ids. Si no la ve (privada ajena o borrada):
+`basadaEn: null` y `basadaEnResuelta: {disponible: false}` — el cuerpo no lleva ni el id de la
+original ni el de su autor (§13.4). La original se resuelve en la misma consulta que las
+referencias (`VisiblesPara`).
 
 ## 6. Búsqueda
 
@@ -486,6 +511,16 @@ mismas condiciones por campo.
   Primero la fila (solo si sigue sin receta, por si se asoció entre que se listó y
   ahora) y después los archivos; si falla un archivo queda en disco sin fila (no se
   puede servir).
+- **Archivos compartidos** (copias, Fase 8): varias filas pueden tener las mismas claves. El
+  `DELETE` de la limpieza devuelve en la misma sentencia si otra fila sigue usando
+  `clave_pantalla` (índice `media_clave_pantalla`, 00012; las dos claves van siempre juntas);
+  si la usa, borra la fila y deja los archivos: los borra la última. `Duplicar` solo copia filas
+  asociadas a una receta bloqueada y la limpieza solo borra filas sin receta, así que mientras se
+  copia la fila de origen existe. El peor caso es un archivo en disco sin fila (inofensivo);
+  nunca se borra uno en uso. Casos: borrar la original o la copia (soft delete) no toca la media;
+  el autor borra la cuenta con "No" → sus filas se liberan y se limpian, los archivos quedan para
+  la copia; con "Sí" → su media pasa al anónimo; quien copió borra la cuenta → igual del otro
+  lado; las dos → la última fila limpiada se lleva los archivos.
 
 ## 9. Borrado de cuenta (soft delete)
 
@@ -643,7 +678,10 @@ Editor:
 1. **Claves JSON sin tildes**: `version` y `descripcion` (no `versión`, `descripción`).
 2. **camelCase en todo**: `usuarioId` (no `usuario_id`) en la API.
 3. **`orden` empieza en 0** en todas las listas (el ejemplo mezclaba 0 y 1). El servidor lo reasigna.
-4. **`basadaEn`** es objeto `{recetaId, usuarioId}` o `null`.
+4. **`basadaEn`** es objeto `{recetaId, usuarioId}` o `null`. En la respuesta es `null` también
+   cuando quien mira no puede ver la original (privada ajena o borrada): solo viene
+   `basadaEnResuelta: {disponible: false}`, sin ids (R8). En la base no cambia nada (R15 igual).
+   Decisión confirmada en la Fase 8.
 5. **`archivo` de foto** se llama `mediaId`.
 6. **La respuesta agrega** `autor: {nick}`, `referenciasResueltas` y `avisos` (no se guardan).
 7. **Recetas privadas al borrar cuenta** con `conservarPublicas=true`: se eliminan (R15 solo habla de públicas).
@@ -716,6 +754,19 @@ Editor:
     (incluido `lock_timeout`) → rollback y `503 tiempo_agotado`. Decisión confirmada en la Fase 7.
 32. **R15 siempre**: `basada_en_usuario_id` pasa a `@anonimo` con "Sí" y con "No" (§9 decía solo
     con "Sí"). Decisión confirmada en la Fase 7.
+33. **Copiar convierte en texto las referencias que quien copia no ve**: `[[id|bechamel]]` →
+    `bechamel`. Con §13.8 la copia daría `referencia_invalida` y sería imposible. Quien copia ya
+    veía "bechamel (receta no disponible)" (§13.15), y la copia no guarda filas de
+    `receta_referencias` hacia recetas que no ve (el autor las vería en "ocultas" de R7 y §13.16).
+    Si la referenciada vuelve a ser pública, la copia no recupera el enlace. §13.8 sigue valiendo
+    para crear y editar. Decisión confirmada en la Fase 8.
+34. **`basadaEn` es la receta copiada (la inmediata)**, no la primera de la cadena (el spec decía
+    "la receta original", ambiguo): la que quien copia vio, sin seguir cadenas que pasan por
+    recetas privadas o borradas. Decisión confirmada en la Fase 8.
+35. **Se puede copiar cualquier receta visible** (también una propia, privada o pública); el botón
+    del front aparece solo en las públicas ajenas (PLAN Fase 8). Decisión confirmada en la Fase 8.
+36. **La respuesta agrega `basadaEnResuelta`** (`{disponible, nombre?, autor?}` o `null`), como
+    `referenciasResueltas` (amplía §13.6). Decisión confirmada en la Fase 8.
 
 ## 14. Pendientes / a decidir más adelante
 
@@ -857,3 +908,16 @@ Editor:
     (un solo clic guarda y un solo POST; "Guardar" no se mueve al abrir ni al cerrar; cerca del borde
     se abre hacia arriba y entera en pantalla). El test de tags carga los 21 con Enter y espera los
     21 chips antes de guardar.
+- **Fase 8 — decisiones tomadas sobre dudas del doc** (revisar si algo cambia):
+  - La duda de la Fase 7 sobre la limpieza (archivos compartidos) se resolvió en §8 "Archivos
+    compartidos": el `DELETE` dice si la clave sigue en uso y la última fila borra los archivos.
+  - La media de la copia nace sin receta (`asociado_en` nulo) y el guardado de la copia la asocia en
+    la misma transacción: se reutiliza todo el pipeline de `Crear` (validación, `Asociar`, derivados).
+  - `Duplicar` genera los ids (UUIDv7) en Go y los pasa en pares con `unnest … WITH ORDINALITY`
+    (sqlc no acepta `unnest` de dos arreglos). Usa `media_receta` (3 filas por receta); `BorrarMedia`
+    usa la PK y `media_clave_pantalla` (EXPLAIN en `media/postgres/repositorio_test.go`).
+  - El nombre de la copia es el mismo (sin "Copia de"): "Basada en" ya dice de dónde viene.
+  - Si la original deja de verse y después vuelve a ser pública, "Basada en" vuelve a mostrarla
+    (se resuelve en cada lectura).
+  - La salsa de `armarEscenario` (tests de la Fase 7) sigue marcándose "basada en" por SQL: su
+    contenido no es una copia. Las copias reales están en `cmd/server/copias_test.go`.

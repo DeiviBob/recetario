@@ -30,10 +30,14 @@ type Cursor struct {
 type Repositorio interface {
 	// EnTx corre fn en una transacción (el pgx.Tx viaja en el contexto).
 	EnTx(ctx context.Context, fn func(ctx context.Context) error) error
-	// Crear guarda una receta nueva: siempre privada y con version 1 (R12).
-	Crear(ctx context.Context, id, usuarioID uuid.UUID, c Contenido, ahora time.Time) error
+	// Crear guarda una receta nueva: siempre privada y con version 1 (R12). basadaEn
+	// nil = no es una copia.
+	Crear(ctx context.Context, id, usuarioID uuid.UUID, c Contenido, basadaEn *BasadaEn, ahora time.Time) error
 	// PorID devuelve ErrNoEncontrada si no existe o está borrada.
 	PorID(ctx context.Context, id uuid.UUID) (Receta, error)
+	// PorIDParaCopiar es PorID con FOR SHARE en la transacción del contexto: mientras se
+	// copia, la receta (y sus fotos) no cambia ni se borra.
+	PorIDParaCopiar(ctx context.Context, id uuid.UUID) (Receta, error)
 	// Actualizar reemplaza el contenido si la versión coincide (R13) y devuelve
 	// la nueva. Si no coincide (o ya no existe) devuelve ErrNoEncontrada.
 	Actualizar(ctx context.Context, id uuid.UUID, version int, c Contenido, ahora time.Time) (int, error)
@@ -110,6 +114,9 @@ type RecetaDe struct {
 // las que no se pueden usar (ajenas, inexistentes o de otra receta).
 type Fotos interface {
 	Asociar(ctx context.Context, usuario, recetaID uuid.UUID, mediaIDs []uuid.UUID) (invalidos []uuid.UUID, err error)
+	// Duplicar crea para usuario fotos nuevas (sin receta) con los mismos archivos que las
+	// de mediaIDs que siguen en recetaOrigen (copia, Fase 8). Devuelve original → nueva.
+	Duplicar(ctx context.Context, usuario, recetaOrigen uuid.UUID, mediaIDs []uuid.UUID) (map[uuid.UUID]uuid.UUID, error)
 	// TransferirA pasa a destino la media de esas recetas (borrado de cuenta, R15).
 	TransferirA(ctx context.Context, recetaIDs []uuid.UUID, destino uuid.UUID) error
 	// LiberarDe deja sin receta toda la media que le queda al usuario (borrado de cuenta).

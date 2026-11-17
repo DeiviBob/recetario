@@ -42,6 +42,16 @@ func (h *Servidor) CrearReceta(ctx context.Context, req CrearRecetaRequestObject
 	return CrearReceta201JSONResponse(recetaJSON(d)), nil
 }
 
+// CopiarReceta guarda una copia privada de una receta visible (Fase 8).
+func (h *Servidor) CopiarReceta(ctx context.Context, req CopiarRecetaRequestObject) (CopiarRecetaResponseObject, error) {
+	yo, ok := sesion.UsuarioDe(ctx)
+	d, err := h.servicio.Copiar(ctx, yo, ok, req.Id)
+	if err != nil {
+		return nil, problemaDe(err)
+	}
+	return CopiarReceta201JSONResponse(recetaJSON(d)), nil
+}
+
 // ObtenerReceta lee una receta (pública o propia), opcionalmente escalada.
 func (h *Servidor) ObtenerReceta(ctx context.Context, req ObtenerRecetaRequestObject) (ObtenerRecetaResponseObject, error) {
 	yo, ok := sesion.UsuarioDe(ctx)
@@ -314,6 +324,14 @@ func recetaJSON(d recetas.Detalle) Receta {
 	}
 	if d.BasadaEn != nil {
 		r.BasadaEn = &BasadaEn{RecetaId: d.BasadaEn.RecetaID, UsuarioId: d.BasadaEn.UsuarioID}
+	}
+	if b := d.BasadaEnResuelta; b != nil {
+		r.BasadaEnResuelta = &BasadaEnResuelta{Disponible: b.Disponible}
+		if b.Disponible {
+			nombre := b.Nombre
+			r.BasadaEnResuelta.Nombre = &nombre
+			r.BasadaEnResuelta.Autor = &Autor{Nick: b.AutorNick}
+		}
 	}
 	for i, e := range d.Escalados {
 		r.Ingredientes[i] = Ingrediente{

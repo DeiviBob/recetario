@@ -313,6 +313,38 @@ paths:
         "422":
           $ref: "#/components/responses/Validacion"
 
+  /recetas/{id}/copias:
+    parameters:
+      - $ref: "#/components/parameters/IdReceta"
+    post:
+      tags: [recetas]
+      operationId: copiarReceta
+      summary: Guarda una copia privada de una receta visible
+      description: |
+        Crea una receta **privada** del usuario de la sesión (R12, R14) con el contenido de
+        la receta `id` (propia o pública; si no la puede ver → `404`, como la lectura), y
+        `basadaEn = {recetaId: id, usuarioId: autor de id}` (la inmediata: una copia de una
+        copia apunta a la copia). Sin cuerpo.
+        Se copian nombre, porciones, ingredientes, pasos, observaciones, tags y fotos (cada
+        foto es un `mediaId` nuevo que comparte el archivo con la original, con la
+        visibilidad de la copia, R9). Las referencias `[[id|texto]]` a recetas que quien
+        copia no puede ver se reemplazan por su texto (ARQUITECTURA §13.33); las visibles
+        quedan como enlace. Tope de 5000 recetas vigentes por usuario →
+        `422 demasiadas_recetas` en el campo `recetas`.
+      responses:
+        "201":
+          description: La copia.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Receta"
+        "401":
+          $ref: "#/components/responses/NoAutorizado"
+        "404":
+          $ref: "#/components/responses/NoEncontrado"
+        "422":
+          $ref: "#/components/responses/Validacion"
+
   /recetas/{id}/usada-en:
     parameters:
       - $ref: "#/components/parameters/IdReceta"
@@ -1210,7 +1242,10 @@ components:
     BasadaEn:
       type: object
       nullable: true
-      description: Receta original si es una copia (Fase 8); si no, `null`.
+      description: |
+        Receta de la que es copia (la inmediata) y su autor. `null` si no es una copia **o si
+        quien mira no puede ver esa receta** (privada ajena o borrada): en ese caso solo viene
+        `basadaEnResuelta.disponible = false`, sin ids (R8, ARQUITECTURA §13.4).
       required: [recetaId, usuarioId]
       properties:
         recetaId:
@@ -1219,6 +1254,22 @@ components:
         usuarioId:
           type: string
           format: uuid
+
+    BasadaEnResuelta:
+      type: object
+      nullable: true
+      description: |
+        Cómo ve quien mira la receta de la que es copia (para "Basada en … de @nick").
+        `null` si no es una copia. Si no la puede ver, solo `disponible: false`.
+      required: [disponible]
+      properties:
+        disponible:
+          type: boolean
+        nombre:
+          type: string
+          description: Solo si `disponible`.
+        autor:
+          $ref: "#/components/schemas/Autor"
 
     Ingrediente:
       type: object
@@ -1296,7 +1347,7 @@ components:
 
     Receta:
       type: object
-      required: [id, usuarioId, autor, visibilidad, basadaEn, nombre, porcionesBase, porcionesElegidas,
+      required: [id, usuarioId, autor, visibilidad, basadaEn, basadaEnResuelta, nombre, porcionesBase, porcionesElegidas,
                  ingredientes, pasos, observaciones, fotos, tags, referencias, referenciasResueltas,
                  avisos, creadaEn, actualizadaEn, version]
       properties:
@@ -1313,6 +1364,8 @@ components:
           $ref: "#/components/schemas/Visibilidad"
         basadaEn:
           $ref: "#/components/schemas/BasadaEn"
+        basadaEnResuelta:
+          $ref: "#/components/schemas/BasadaEnResuelta"
         nombre:
           type: string
         porcionesBase:

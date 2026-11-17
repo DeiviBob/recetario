@@ -32,9 +32,29 @@ WHERE receta_id IS NULL
 ORDER BY coalesce(asociado_en, creado_en)
 LIMIT @max;
 
--- name: BorrarMedia :execrows
+-- name: BorrarMedia :one
 -- Solo si sigue sin receta: si se asoció entre que se listó y ahora, no se toca.
-DELETE FROM media WHERE id = @id AND receta_id IS NULL;
+-- en_uso: otra fila (una copia, Fase 8) todavía usa los archivos (media_clave_pantalla).
+-- El SELECT ve la tabla de antes del DELETE, por eso excluye la propia fila.
+WITH borrada AS (
+  DELETE FROM media WHERE id = @id AND receta_id IS NULL
+  RETURNING clave_pantalla
+)
+SELECT EXISTS (SELECT 1 FROM borrada)::bool AS borrada,
+       EXISTS (SELECT 1 FROM media m JOIN borrada b ON m.clave_pantalla = b.clave_pantalla
+               WHERE m.id <> @id)::bool AS en_uso;
+
+-- name: DuplicarMedia :many
+-- Copia de una receta (Fase 8): por cada par (original, nuevo), una fila nueva de
+-- usuario_id con las mismas claves de archivo, todavía sin receta (la asocia el guardado).
+-- Solo de las que siguen en la receta de origen (bloqueada FOR SHARE por la copia).
+INSERT INTO media (id, usuario_id, receta_id, clave_miniatura, clave_pantalla, ancho, alto, bytes, creado_en)
+SELECT p.nuevo, @usuario_id, NULL, m.clave_miniatura, m.clave_pantalla, m.ancho, m.alto, m.bytes, @ahora
+FROM unnest(@originales::uuid[]) WITH ORDINALITY AS o (original, n)
+JOIN unnest(@nuevos::uuid[]) WITH ORDINALITY AS p (nuevo, n) ON p.n = o.n
+JOIN media m ON m.id = o.original
+WHERE m.receta_id = @receta_origen::uuid
+RETURNING id;
 
 -- name: TransferirMedia :exec
 -- Borrado de cuenta con recetas conservadas (R15): su media pasa al anónimo (media_receta).

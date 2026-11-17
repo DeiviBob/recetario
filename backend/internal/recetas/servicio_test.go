@@ -561,3 +561,18 @@ func (a *autores) BloquearVigente(context.Context, uuid.UUID) (bool, error) { re
 func (f *fotosFalsas) TransferirA(context.Context, []uuid.UUID, uuid.UUID) error { return nil }
 
 func (f *fotosFalsas) LiberarDe(context.Context, uuid.UUID) error { return nil }
+
+// Duplicar copia las fotos que siguen en recetaOrigen como fotos nuevas de usuario.
+func (f *fotosFalsas) Duplicar(_ context.Context, usuario, recetaOrigen uuid.UUID, mediaIDs []uuid.UUID) (map[uuid.UUID]uuid.UUID, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := map[uuid.UUID]uuid.UUID{}
+	for _, id := range mediaIDs {
+		if f.receta[id] == recetaOrigen {
+			nuevo := uuid.New()
+			f.duenos[nuevo] = usuario
+			out[id] = nuevo
+		}
+	}
+	return out, nil
+}

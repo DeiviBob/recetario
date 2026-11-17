@@ -50,8 +50,13 @@ type Repositorio interface {
 	Desasociar(ctx context.Context, recetaID uuid.UUID, conservar []uuid.UUID, ahora time.Time) error
 	// Huerfanas son media sin receta desde antes de limite (por asociado_en o creado_en).
 	Huerfanas(ctx context.Context, limite time.Time, max int) ([]Media, error)
-	// Borrar borra la fila solo si sigue sin receta; dice si la borró.
-	Borrar(ctx context.Context, id uuid.UUID) (bool, error)
+	// Borrar borra la fila solo si sigue sin receta; dice si la borró y si otra fila
+	// (una copia, Fase 8) todavía usa sus archivos.
+	Borrar(ctx context.Context, id uuid.UUID) (borrada, enUso bool, err error)
+	// Duplicar crea, por cada par originales[i] → nuevos[i] cuya original sigue en
+	// recetaOrigen, una fila de usuario sin receta con las mismas claves de archivo.
+	// Devuelve los ids nuevos que se crearon.
+	Duplicar(ctx context.Context, usuario, recetaOrigen uuid.UUID, originales, nuevos []uuid.UUID, ahora time.Time) ([]uuid.UUID, error)
 	// Transferir pasa a destino la media de esas recetas (borrado de cuenta, R15).
 	Transferir(ctx context.Context, recetaIDs []uuid.UUID, destino uuid.UUID) error
 	// LiberarDe deja sin receta toda la media del usuario (la limpieza la borra a las 24 h).

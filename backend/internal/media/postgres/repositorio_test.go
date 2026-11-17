@@ -32,13 +32,13 @@ func TestPlanes_Media(t *testing.T) {
 		  RETURNING id, usuario_id
 		)
 		INSERT INTO media (id, usuario_id, receta_id, clave_miniatura, clave_pantalla, ancho, alto, bytes, creado_en, asociado_en)
-		SELECT gen_random_uuid(), r.usuario_id, r.id, 'm', 'p', 10, 10, 10, now() - interval '10 days', now() - interval '10 days'
-		FROM r, generate_series(1, 3)`, prefijo); err != nil {
+		SELECT gen_random_uuid(), r.usuario_id, r.id, 'm' || g, 'p' || g, 10, 10, 10, now() - interval '10 days', now() - interval '10 days'
+		FROM r, LATERAL (SELECT r.id::text || '-' || n AS g FROM generate_series(1, 3) n) x`, prefijo); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := pool.Exec(ctx, `
 		INSERT INTO media (id, usuario_id, clave_miniatura, clave_pantalla, ancho, alto, bytes, creado_en)
-		SELECT gen_random_uuid(), (SELECT id FROM usuarios WHERE nick LIKE $1 || '%' LIMIT 1), 'm', 'p', 10, 10, 10,
+		SELECT gen_random_uuid(), (SELECT id FROM usuarios WHERE nick LIKE $1 || '%' LIMIT 1), 'hm' || g, 'hp' || g, 10, 10, 10,
 		       now() - g * interval '1 minute'
 		FROM generate_series(1, 2000) AS g`, prefijo); err != nil {
 		t.Fatal(err)
@@ -89,5 +89,21 @@ func TestPlanes_Media(t *testing.T) {
 	plan = explicar("asociar", asociarMedia, receta, time.Now(), ids, usuario)
 	if !strings.Contains(plan, "media_pkey") {
 		t.Errorf("asociar debe buscar por PK")
+	}
+	var huerfana uuid.UUID
+	if err := pool.QueryRow(ctx, `SELECT id FROM media WHERE receta_id IS NULL AND clave_pantalla LIKE 'hp%' LIMIT 1`).Scan(&huerfana); err != nil {
+		t.Fatal(err)
+	}
+	plan = explicar("borrar (limpieza, ¿la clave sigue en uso?)", borrarMedia, huerfana)
+	if !strings.Contains(plan, "media_clave_pantalla") || !strings.Contains(plan, "media_pkey") {
+		t.Errorf("borrar debe usar la PK y media_clave_pantalla")
+	}
+	nuevos := make([]uuid.UUID, len(ids))
+	for i := range nuevos {
+		nuevos[i] = uuid.Must(uuid.NewV7())
+	}
+	plan = explicar("duplicar (copia de receta)", duplicarMedia, usuario, time.Now(), ids, nuevos, receta)
+	if strings.Contains(plan, "Seq Scan on media") || !strings.Contains(plan, "media_receta") && !strings.Contains(plan, "media_pkey") {
+		t.Errorf("duplicar debe buscar las originales por media_receta o la PK")
 	}
 }

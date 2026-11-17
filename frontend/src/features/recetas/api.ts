@@ -148,6 +148,19 @@ export function useEliminarReceta(id: string) {
   });
 }
 
+/** Guarda una copia privada de la receta `id` (Fase 8). La copia queda en caché como una receta recién creada. */
+export function useCopiarReceta(id: string) {
+  const alGuardar = useAlGuardar();
+  return useMutation({
+    mutationFn: async (): Promise<Receta> => {
+      const { data, error, response } = await api.POST("/recetas/{id}/copias", { params: { path: { id } } });
+      if (data === undefined) throw new ErrorDeApi(response.status, error);
+      return data;
+    },
+    onSuccess: alGuardar,
+  });
+}
+
 /** Tags que ya usé que empiezan con `prefijo` (ya demorado por quien llama). */
 export function useMisTags(prefijo: string, habilitado: boolean) {
   return useQuery({

@@ -18,6 +18,8 @@ import { SelectorPorciones } from "./SelectorPorciones";
 import { TextoConReferencias } from "./TextoConReferencias";
 import { EtiquetaVisibilidad } from "./Visibilidad";
 import { Galeria } from "./Galeria";
+import { BasadaEn } from "./BasadaEn";
+import { GuardarCopia } from "./GuardarCopia";
 import { EnlaceAutor } from "../../shared/ui/EnlaceAutor";
 
 function Acciones({ receta }: { receta: Receta }) {
@@ -94,9 +96,13 @@ function Detalle({ receta, esMia }: { receta: Receta; esMia: boolean }) {
         <p className="text-sm text-stone-500">
           por <EnlaceAutor nick={receta.autor.nick} />
         </p>
+        <BasadaEn receta={receta} />
         <ListaTags tags={receta.tags} />
         {esMia && <Acciones receta={receta} />}
-        <AgregarAColeccion recetaId={receta.id} nombre={receta.nombre} />
+        <div className="flex flex-wrap items-start gap-3">
+          <AgregarAColeccion recetaId={receta.id} nombre={receta.nombre} />
+          {!esMia && receta.visibilidad === "publica" && <GuardarCopia recetaId={receta.id} />}
+        </div>
       </header>
 
       <Galeria receta={receta} />

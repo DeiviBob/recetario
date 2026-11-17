@@ -263,13 +263,13 @@ INSERT INTO recetas (
   id, usuario_id, visibilidad, nombre, porciones_base,
   ingredientes, pasos, observaciones, fotos, tags,
   tags_busqueda, nombre_busqueda, ingredientes_busqueda,
-  creada_en, actualizada_en, version
+  creada_en, actualizada_en, version, basada_en_receta_id, basada_en_usuario_id
 ) VALUES (
   $1, $2, 'privada', $3, $4,
   $5, $6, $7, $8, $9::text[],
   ARRAY(SELECT normalizar(t) FROM unnest($9::text[]) WITH ORDINALITY AS x (t, n) ORDER BY n),
   normalizar($3), normalizar($10::text),
-  $11, $11, 1
+  $11, $11, 1, $12::uuid, $13::uuid
 )
 `
 
@@ -285,6 +285,8 @@ type CrearRecetaParams struct {
 	Tags                 []string
 	IngredientesBusqueda string
 	CreadaEn             time.Time
+	BasadaEnRecetaID     uuid.NullUUID
+	BasadaEnUsuarioID    uuid.NullUUID
 }
 
 func (q *Queries) CrearReceta(ctx context.Context, arg CrearRecetaParams) error {
@@ -300,6 +302,8 @@ func (q *Queries) CrearReceta(ctx context.Context, arg CrearRecetaParams) error 
 		arg.Tags,
 		arg.IngredientesBusqueda,
 		arg.CreadaEn,
+		arg.BasadaEnRecetaID,
+		arg.BasadaEnUsuarioID,
 	)
 	return err
 }
@@ -526,6 +530,58 @@ type RecetaPorIDRow struct {
 func (q *Queries) RecetaPorID(ctx context.Context, id uuid.UUID) (RecetaPorIDRow, error) {
 	row := q.db.QueryRow(ctx, recetaPorID, id)
 	var i RecetaPorIDRow
+	err := row.Scan(
+		&i.ID,
+		&i.UsuarioID,
+		&i.Visibilidad,
+		&i.BasadaEnRecetaID,
+		&i.BasadaEnUsuarioID,
+		&i.Nombre,
+		&i.PorcionesBase,
+		&i.Ingredientes,
+		&i.Pasos,
+		&i.Observaciones,
+		&i.Fotos,
+		&i.Tags,
+		&i.CreadaEn,
+		&i.ActualizadaEn,
+		&i.Version,
+	)
+	return i, err
+}
+
+const recetaPorIDParaCopiar = `-- name: RecetaPorIDParaCopiar :one
+SELECT id, usuario_id, visibilidad, basada_en_receta_id, basada_en_usuario_id,
+       nombre, porciones_base, ingredientes, pasos, observaciones, fotos, tags,
+       creada_en, actualizada_en, version
+FROM recetas
+WHERE id = $1 AND eliminado_en IS NULL
+FOR SHARE
+`
+
+type RecetaPorIDParaCopiarRow struct {
+	ID                uuid.UUID
+	UsuarioID         uuid.UUID
+	Visibilidad       string
+	BasadaEnRecetaID  uuid.NullUUID
+	BasadaEnUsuarioID uuid.NullUUID
+	Nombre            string
+	PorcionesBase     int32
+	Ingredientes      []byte
+	Pasos             []byte
+	Observaciones     []byte
+	Fotos             []byte
+	Tags              []string
+	CreadaEn          time.Time
+	ActualizadaEn     time.Time
+	Version           int32
+}
+
+// La copia (Fase 8) la lee con FOR SHARE: una edición, un cambio de visibilidad o un
+// borrado simultáneos esperan, así que sus fotos no cambian mientras se duplican.
+func (q *Queries) RecetaPorIDParaCopiar(ctx context.Context, id uuid.UUID) (RecetaPorIDParaCopiarRow, error) {
+	row := q.db.QueryRow(ctx, recetaPorIDParaCopiar, id)
+	var i RecetaPorIDParaCopiarRow
 	err := row.Scan(
 		&i.ID,
 		&i.UsuarioID,

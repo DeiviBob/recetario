@@ -283,8 +283,30 @@ Playwright (`e2e/cuenta.spec.ts`), más prueba manual con `curl` (204 + `Set-Coo
 
 ## Fase 8 — Copiar receta (basadaEn)
 
-- [ ] `POST /recetas/{id}/copias`; la copia es privada y del usuario actual.
-- [ ] Front: botón "Guardar una copia" en recetas públicas ajenas; "Basada en … de @nick" en el detalle.
+- [x] `POST /recetas/{id}/copias`; la copia es privada y del usuario actual.
+- [x] Front: botón "Guardar una copia" en recetas públicas ajenas; "Basada en … de @nick" en el detalle.
+
+Verificado:
+- Servicio (`internal/recetas/servicio_copias_test.go`): copia de pública ajena (privada, de quien copia,
+  mismo contenido y tags, original intacta, otra persona → 404), privada ajena / borrada / inexistente
+  → 404, sin sesión → 401, copia propia y copia de copia (basadaEn = la inmediata), referencias no
+  visibles → texto (sin filas en `receta_referencias`; R7 de la autora no cuenta la copia), fotos con
+  mediaId nuevo, "basada en" no disponible sin ids.
+- HTTP (`internal/recetas/http/copias_test.go`): 201 con `basadaEn`/`basadaEnResuelta`; con la original
+  privada el cuerpo no contiene el id de la original, el de la autora ni su nick.
+- Media (`internal/media/servicio_copias_test.go`): `Duplicar` (mismas claves, de quien copia, solo las
+  que siguen en la receta de origen), la limpieza no borra archivos que otra fila usa y la última fila
+  se los lleva (también en la misma pasada).
+- Punta a punta (`cmd/server/copias_test.go`): foto de la copia 200 para quien copió y 404 para la
+  autora y sin sesión; la autora borra la cuenta con "No" y después de la limpieza la copia sigue
+  sirviendo su foto; con "Sí" la copia muestra "de @anonimo"; tope de 5000 → 422; copiar (propia y
+  ajena) mientras se borra la cuenta, `-race -count=5`: sin deadlocks (con el orden de bloqueos
+  invertido el mismo test falla con 500).
+- `EXPLAIN ANALYZE` (`internal/media/postgres/repositorio_test.go`, ~120k fotos): `BorrarMedia` por
+  `media_pkey` + `media_clave_pantalla`; `DuplicarMedia` por `media_receta`. La original se lee por PK.
+- Front: Vitest (`features/recetas/copias.test.tsx`) y e2e (`e2e/copias.spec.ts`: Ana publica con
+  foto → Beto copia, ve "Basada en … de @ana" y su foto → Ana la pasa a privada → "Basada en una
+  receta no disponible", la foto sigue).
 
 ---
 

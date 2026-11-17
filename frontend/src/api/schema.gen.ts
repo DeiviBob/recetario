@@ -174,6 +174,37 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/recetas/{id}/copias": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["IdReceta"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Guarda una copia privada de una receta visible
+         * @description Crea una receta **privada** del usuario de la sesión (R12, R14) con el contenido de
+         *     la receta `id` (propia o pública; si no la puede ver → `404`, como la lectura), y
+         *     `basadaEn = {recetaId: id, usuarioId: autor de id}` (la inmediata: una copia de una
+         *     copia apunta a la copia). Sin cuerpo.
+         *     Se copian nombre, porciones, ingredientes, pasos, observaciones, tags y fotos (cada
+         *     foto es un `mediaId` nuevo que comparte el archivo con la original, con la
+         *     visibilidad de la copia, R9). Las referencias `[[id|texto]]` a recetas que quien
+         *     copia no puede ver se reemplazan por su texto (ARQUITECTURA §13.33); las visibles
+         *     quedan como enlace. Tope de 5000 recetas vigentes por usuario →
+         *     `422 demasiadas_recetas` en el campo `recetas`.
+         */
+        post: operations["copiarReceta"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/recetas/{id}/usada-en": {
         parameters: {
             query?: never;
@@ -677,12 +708,26 @@ export interface components {
             /** @description Sin `@`. Un autor eliminado se ve como `anonimo`. */
             nick: string;
         };
-        /** @description Receta original si es una copia (Fase 8); si no, `null`. */
+        /**
+         * @description Receta de la que es copia (la inmediata) y su autor. `null` si no es una copia **o si
+         *     quien mira no puede ver esa receta** (privada ajena o borrada): en ese caso solo viene
+         *     `basadaEnResuelta.disponible = false`, sin ids (R8, ARQUITECTURA §13.4).
+         */
         BasadaEn: {
             /** Format: uuid */
             recetaId: string;
             /** Format: uuid */
             usuarioId: string;
+        } | null;
+        /**
+         * @description Cómo ve quien mira la receta de la que es copia (para "Basada en … de @nick").
+         *     `null` si no es una copia. Si no la puede ver, solo `disponible: false`.
+         */
+        BasadaEnResuelta: {
+            disponible: boolean;
+            /** @description Solo si `disponible`. */
+            nombre?: string;
+            autor?: components["schemas"]["Autor"];
         } | null;
         Ingrediente: {
             /** Format: uuid */
@@ -740,6 +785,7 @@ export interface components {
             autor: components["schemas"]["Autor"];
             visibilidad: components["schemas"]["Visibilidad"];
             basadaEn: components["schemas"]["BasadaEn"];
+            basadaEnResuelta: components["schemas"]["BasadaEnResuelta"];
             nombre: string;
             porcionesBase: number;
             /** @description Porciones de `cantidadEscalada`/`cantidadMostrada` (= porcionesBase sin `?porciones`). */
@@ -1433,6 +1479,31 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problema"];
                 };
             };
+            422: components["responses"]["Validacion"];
+        };
+    };
+    copiarReceta: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["IdReceta"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description La copia. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Receta"];
+                };
+            };
+            401: components["responses"]["NoAutorizado"];
+            404: components["responses"]["NoEncontrado"];
             422: components["responses"]["Validacion"];
         };
     };

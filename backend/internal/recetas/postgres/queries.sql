@@ -3,14 +3,24 @@ INSERT INTO recetas (
   id, usuario_id, visibilidad, nombre, porciones_base,
   ingredientes, pasos, observaciones, fotos, tags,
   tags_busqueda, nombre_busqueda, ingredientes_busqueda,
-  creada_en, actualizada_en, version
+  creada_en, actualizada_en, version, basada_en_receta_id, basada_en_usuario_id
 ) VALUES (
   @id, @usuario_id, 'privada', @nombre, @porciones_base,
   @ingredientes, @pasos, @observaciones, @fotos, @tags::text[],
   ARRAY(SELECT normalizar(t) FROM unnest(@tags::text[]) WITH ORDINALITY AS x (t, n) ORDER BY n),
   normalizar(@nombre), normalizar(@ingredientes_busqueda::text),
-  @creada_en, @creada_en, 1
+  @creada_en, @creada_en, 1, sqlc.narg(basada_en_receta_id)::uuid, sqlc.narg(basada_en_usuario_id)::uuid
 );
+
+-- name: RecetaPorIDParaCopiar :one
+-- La copia (Fase 8) la lee con FOR SHARE: una edición, un cambio de visibilidad o un
+-- borrado simultáneos esperan, así que sus fotos no cambian mientras se duplican.
+SELECT id, usuario_id, visibilidad, basada_en_receta_id, basada_en_usuario_id,
+       nombre, porciones_base, ingredientes, pasos, observaciones, fotos, tags,
+       creada_en, actualizada_en, version
+FROM recetas
+WHERE id = @id AND eliminado_en IS NULL
+FOR SHARE;
 
 -- name: RecetaPorID :one
 SELECT id, usuario_id, visibilidad, basada_en_receta_id, basada_en_usuario_id,

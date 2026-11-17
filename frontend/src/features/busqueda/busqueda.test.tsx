@@ -199,7 +199,7 @@ describe("receta en uso: tope de 1000", () => {
     apiFalsa({
       "GET /auth/yo": CON_SESION,
       [`GET /recetas/${ID}`]: { status: 200, cuerpo: {
-        id: ID, usuarioId: YO.id, autor: { nick: YO.nick }, visibilidad: "publica", basadaEn: null, nombre: "Caldo base",
+        id: ID, usuarioId: YO.id, autor: { nick: YO.nick }, visibilidad: "publica", basadaEn: null, basadaEnResuelta: null, nombre: "Caldo base",
         porcionesBase: 4, porcionesElegidas: 4, ingredientes: [], pasos: [], observaciones: [], fotos: [], tags: [],
         referencias: [], referenciasResueltas: {}, avisos: [], creadaEn: "2026-11-16T10:00:00Z",
         actualizadaEn: "2026-11-16T10:00:00Z", version: 1,

@@ -47,6 +47,12 @@ export function mensajeDeError(error: unknown): string {
   return error instanceof ErrorDeApi ? mensajeDe(error.codigo) : GENERICO;
 }
 
+/** Como mensajeDeError, pero un 422 `validacion` muestra el código de su primer campo (ej. `demasiadas_recetas`). */
+export function mensajeDeErrorOCampo(error: unknown): string {
+  const campo = error instanceof ErrorDeApi ? error.errores[0] : undefined;
+  return campo ? mensajeDe(campo.codigo) : mensajeDeError(error);
+}
+
 export function esNoEncontrada(error: unknown): boolean {
   return error instanceof ErrorDeApi && error.status === 404;
 }

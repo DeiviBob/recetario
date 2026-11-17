@@ -69,10 +69,22 @@ type Aviso struct {
 // AvisoCodigo defines model for Aviso.Codigo.
 type AvisoCodigo string
 
-// BasadaEn Receta original si es una copia (Fase 8); si no, `null`.
+// BasadaEn Receta de la que es copia (la inmediata) y su autor. `null` si no es una copia **o si
+// quien mira no puede ver esa receta** (privada ajena o borrada): en ese caso solo viene
+// `basadaEnResuelta.disponible = false`, sin ids (R8, ARQUITECTURA §13.4).
 type BasadaEn struct {
 	RecetaId  openapi_types.UUID `json:"recetaId"`
 	UsuarioId openapi_types.UUID `json:"usuarioId"`
+}
+
+// BasadaEnResuelta Cómo ve quien mira la receta de la que es copia (para "Basada en … de @nick").
+// `null` si no es una copia. Si no la puede ver, solo `disponible: false`.
+type BasadaEnResuelta struct {
+	Autor      *Autor `json:"autor,omitempty"`
+	Disponible bool   `json:"disponible"`
+
+	// Nombre Solo si `disponible`.
+	Nombre *string `json:"nombre,omitempty"`
 }
 
 // CambioVisibilidad defines model for CambioVisibilidad.
@@ -236,9 +248,15 @@ type Receta struct {
 	// Avisos Solo al guardar (`POST`/`PUT`); en las lecturas siempre vacía.
 	Avisos []Aviso `json:"avisos"`
 
-	// BasadaEn Receta original si es una copia (Fase 8); si no, `null`.
+	// BasadaEn Receta de la que es copia (la inmediata) y su autor. `null` si no es una copia **o si
+	// quien mira no puede ver esa receta** (privada ajena o borrada): en ese caso solo viene
+	// `basadaEnResuelta.disponible = false`, sin ids (R8, ARQUITECTURA §13.4).
 	BasadaEn *BasadaEn `json:"basadaEn"`
-	CreadaEn time.Time `json:"creadaEn"`
+
+	// BasadaEnResuelta Cómo ve quien mira la receta de la que es copia (para "Basada en … de @nick").
+	// `null` si no es una copia. Si no la puede ver, solo `disponible: false`.
+	BasadaEnResuelta *BasadaEnResuelta `json:"basadaEnResuelta"`
+	CreadaEn         time.Time         `json:"creadaEn"`
 
 	// Fotos Hasta 10, en orden; la primera es la portada.
 	Fotos         []Foto             `json:"fotos"`
@@ -499,6 +517,9 @@ type ServerInterface interface {
 	// ActualizarReceta Reemplaza el contenido de una receta propia
 	// (PUT /recetas/{id})
 	ActualizarReceta(w http.ResponseWriter, r *http.Request, id IdReceta)
+	// CopiarReceta Guarda una copia privada de una receta visible
+	// (POST /recetas/{id}/copias)
+	CopiarReceta(w http.ResponseWriter, r *http.Request, id IdReceta)
 	// ListarUsadaEn Recetas que usan esta receta ("Usada en")
 	// (GET /recetas/{id}/usada-en)
 	ListarUsadaEn(w http.ResponseWriter, r *http.Request, id IdReceta, params ListarUsadaEnParams)
@@ -553,6 +574,12 @@ func (_ Unimplemented) ObtenerReceta(w http.ResponseWriter, r *http.Request, id 
 // ActualizarReceta Reemplaza el contenido de una receta propia
 // (PUT /recetas/{id})
 func (_ Unimplemented) ActualizarReceta(w http.ResponseWriter, r *http.Request, id IdReceta) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// CopiarReceta Guarda una copia privada de una receta visible
+// (POST /recetas/{id}/copias)
+func (_ Unimplemented) CopiarReceta(w http.ResponseWriter, r *http.Request, id IdReceta) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -858,6 +885,32 @@ func (siw *ServerInterfaceWrapper) ActualizarReceta(w http.ResponseWriter, r *ht
 	handler.ServeHTTP(w, r)
 }
 
+// CopiarReceta operation middleware
+func (siw *ServerInterfaceWrapper) CopiarReceta(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id IdReceta
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CopiarReceta(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListarUsadaEn operation middleware
 func (siw *ServerInterfaceWrapper) ListarUsadaEn(w http.ResponseWriter, r *http.Request) {
 
@@ -1137,6 +1190,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Put(options.BaseURL+"/recetas/{id}/visibilidad", wrapper.CambiarVisibilidad)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/recetas/{id}/copias", wrapper.CopiarReceta)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/recetas/{id}/usada-en", wrapper.ListarUsadaEn)
@@ -1708,6 +1764,76 @@ func (response ActualizarReceta422ApplicationProblemPlusJSONResponse) VisitActua
 	return err
 }
 
+type CopiarRecetaRequestObject struct {
+	Id IdReceta `json:"id"`
+}
+
+type CopiarRecetaResponseObject interface {
+	VisitCopiarRecetaResponse(w http.ResponseWriter) error
+}
+
+type CopiarReceta201JSONResponse Receta
+
+func (response CopiarReceta201JSONResponse) VisitCopiarRecetaResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CopiarReceta401ApplicationProblemPlusJSONResponse struct {
+	NoAutorizadoApplicationProblemPlusJSONResponse
+}
+
+func (response CopiarReceta401ApplicationProblemPlusJSONResponse) VisitCopiarRecetaResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CopiarReceta404ApplicationProblemPlusJSONResponse struct {
+	NoEncontradoApplicationProblemPlusJSONResponse
+}
+
+func (response CopiarReceta404ApplicationProblemPlusJSONResponse) VisitCopiarRecetaResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CopiarReceta422ApplicationProblemPlusJSONResponse struct {
+	ValidacionApplicationProblemPlusJSONResponse
+}
+
+func (response CopiarReceta422ApplicationProblemPlusJSONResponse) VisitCopiarRecetaResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListarUsadaEnRequestObject struct {
 	Id     IdReceta `json:"id"`
 	Params ListarUsadaEnParams
@@ -1991,6 +2117,9 @@ type StrictServerInterface interface {
 	// ActualizarReceta Reemplaza el contenido de una receta propia
 	// (PUT /recetas/{id})
 	ActualizarReceta(ctx context.Context, request ActualizarRecetaRequestObject) (ActualizarRecetaResponseObject, error)
+	// CopiarReceta Guarda una copia privada de una receta visible
+	// (POST /recetas/{id}/copias)
+	CopiarReceta(ctx context.Context, request CopiarRecetaRequestObject) (CopiarRecetaResponseObject, error)
 	// ListarUsadaEn Recetas que usan esta receta ("Usada en")
 	// (GET /recetas/{id}/usada-en)
 	ListarUsadaEn(ctx context.Context, request ListarUsadaEnRequestObject) (ListarUsadaEnResponseObject, error)
@@ -2230,6 +2359,32 @@ func (sh *strictHandler) ActualizarReceta(w http.ResponseWriter, r *http.Request
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ActualizarRecetaResponseObject); ok {
 		if err := validResponse.VisitActualizarRecetaResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CopiarReceta operation middleware
+func (sh *strictHandler) CopiarReceta(w http.ResponseWriter, r *http.Request, id IdReceta) {
+	var request CopiarRecetaRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.CopiarReceta(ctx, request.(CopiarRecetaRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CopiarReceta")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CopiarRecetaResponseObject); ok {
+		if err := validResponse.VisitCopiarRecetaResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

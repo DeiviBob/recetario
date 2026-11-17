@@ -219,10 +219,37 @@ func contiene(ids []uuid.UUID, id uuid.UUID) bool {
 	return false
 }
 
+// Duplicar crea para usuario una foto nueva por cada una de mediaIDs que sigue en
+// recetaOrigen, con los mismos archivos (copia de una receta, Fase 8; la usa recetas en
+// la transacción de la copia, con recetaOrigen bloqueada). Quedan sin receta hasta que
+// el guardado de la copia las asocia. Devuelve id original → id nuevo de las creadas.
+func (s *Servicio) Duplicar(ctx context.Context, usuario, recetaOrigen uuid.UUID, mediaIDs []uuid.UUID) (map[uuid.UUID]uuid.UUID, error) {
+	nuevos := make([]uuid.UUID, len(mediaIDs))
+	for i := range mediaIDs {
+		id, err := ids.Nuevo()
+		if err != nil {
+			return nil, err
+		}
+		nuevos[i] = id
+	}
+	creadas, err := s.repo.Duplicar(ctx, usuario, recetaOrigen, mediaIDs, nuevos, s.ahora())
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[uuid.UUID]uuid.UUID, len(creadas))
+	for i, id := range mediaIDs {
+		if contiene(creadas, nuevos[i]) {
+			out[id] = nuevos[i]
+		}
+	}
+	return out, nil
+}
+
 // LimpiarHuerfanas borra las fotos que llevan más de HuerfanaDespues sin receta.
 // Primero la fila (solo si sigue sin receta: si se asoció mientras tanto, queda)
-// y después los archivos. Si falla un archivo queda en disco sin fila: no se
-// puede servir y no rompe nada. Devuelve cuántas borró.
+// y después los archivos, salvo que otra fila los use (las copias comparten archivos,
+// Fase 8): los borra la última. Si falla un archivo queda en disco sin fila: no se
+// puede servir y no rompe nada. Devuelve cuántas filas borró.
 func (s *Servicio) LimpiarHuerfanas(ctx context.Context) (int, error) {
 	lista, err := s.repo.Huerfanas(ctx, s.ahora().Add(-HuerfanaDespues), HuerfanasPorPasada)
 	if err != nil {
@@ -231,7 +258,7 @@ func (s *Servicio) LimpiarHuerfanas(ctx context.Context) (int, error) {
 	borradas := 0
 	var errs []error
 	for _, m := range lista {
-		ok, err := s.repo.Borrar(ctx, m.ID)
+		ok, enUso, err := s.repo.Borrar(ctx, m.ID)
 		if err != nil {
 			errs = append(errs, err)
 			continue
@@ -240,6 +267,9 @@ func (s *Servicio) LimpiarHuerfanas(ctx context.Context) (int, error) {
 			continue
 		}
 		borradas++
+		if enUso {
+			continue // otra fila (copia u original) sigue usando los archivos
+		}
 		for _, c := range []string{m.ClaveMiniatura, m.ClavePantalla} {
 			if err := s.almacen.Borrar(ctx, c); err != nil {
 				errs = append(errs, err)

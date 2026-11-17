@@ -67,12 +67,19 @@ func codificar(c recetas.Contenido) (contenidoJSON, error) {
 }
 
 // Crear implementa recetas.Repositorio.
-func (r *Repositorio) Crear(ctx context.Context, id, usuarioID uuid.UUID, c recetas.Contenido, ahora time.Time) error {
+func (r *Repositorio) Crear(ctx context.Context, id, usuarioID uuid.UUID, c recetas.Contenido, basadaEn *recetas.BasadaEn, ahora time.Time) error {
 	j, err := codificar(c)
 	if err != nil {
 		return err
 	}
+	var basadaReceta, basadaUsuario uuid.NullUUID
+	if basadaEn != nil {
+		basadaReceta = uuid.NullUUID{UUID: basadaEn.RecetaID, Valid: true}
+		basadaUsuario = uuid.NullUUID{UUID: basadaEn.UsuarioID, Valid: true}
+	}
 	err = r.q(ctx).CrearReceta(ctx, CrearRecetaParams{
+		BasadaEnRecetaID:     basadaReceta,
+		BasadaEnUsuarioID:    basadaUsuario,
 		ID:                   id,
 		UsuarioID:            usuarioID,
 		Nombre:               c.Nombre,
@@ -97,6 +104,20 @@ func (r *Repositorio) PorID(ctx context.Context, id uuid.UUID) (recetas.Receta, 
 	if err != nil {
 		return recetas.Receta{}, noEncontrada(err)
 	}
+	return recetaDeFila(f)
+}
+
+// PorIDParaCopiar implementa recetas.Repositorio.
+func (r *Repositorio) PorIDParaCopiar(ctx context.Context, id uuid.UUID) (recetas.Receta, error) {
+	f, err := r.q(ctx).RecetaPorIDParaCopiar(ctx, id)
+	if err != nil {
+		return recetas.Receta{}, noEncontrada(err)
+	}
+	return recetaDeFila(RecetaPorIDRow(f))
+}
+
+func recetaDeFila(f RecetaPorIDRow) (recetas.Receta, error) {
+	id := f.ID
 	rec := recetas.Receta{
 		ID:          f.ID,
 		UsuarioID:   f.UsuarioID,

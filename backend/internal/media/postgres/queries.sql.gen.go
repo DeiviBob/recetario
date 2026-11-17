@@ -55,17 +55,29 @@ func (q *Queries) AsociarMedia(ctx context.Context, arg AsociarMediaParams) ([]u
 	return items, nil
 }
 
-const borrarMedia = `-- name: BorrarMedia :execrows
-DELETE FROM media WHERE id = $1 AND receta_id IS NULL
+const borrarMedia = `-- name: BorrarMedia :one
+WITH borrada AS (
+  DELETE FROM media WHERE id = $1 AND receta_id IS NULL
+  RETURNING clave_pantalla
+)
+SELECT EXISTS (SELECT 1 FROM borrada)::bool AS borrada,
+       EXISTS (SELECT 1 FROM media m JOIN borrada b ON m.clave_pantalla = b.clave_pantalla
+               WHERE m.id <> $1)::bool AS en_uso
 `
 
+type BorrarMediaRow struct {
+	Borrada bool
+	EnUso   bool
+}
+
 // Solo si sigue sin receta: si se asoció entre que se listó y ahora, no se toca.
-func (q *Queries) BorrarMedia(ctx context.Context, id uuid.UUID) (int64, error) {
-	result, err := q.db.Exec(ctx, borrarMedia, id)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+// en_uso: otra fila (una copia, Fase 8) todavía usa los archivos (media_clave_pantalla).
+// El SELECT ve la tabla de antes del DELETE, por eso excluye la propia fila.
+func (q *Queries) BorrarMedia(ctx context.Context, id uuid.UUID) (BorrarMediaRow, error) {
+	row := q.db.QueryRow(ctx, borrarMedia, id)
+	var i BorrarMediaRow
+	err := row.Scan(&i.Borrada, &i.EnUso)
+	return i, err
 }
 
 const crearMedia = `-- name: CrearMedia :exec
@@ -114,6 +126,53 @@ type DesasociarMediaParams struct {
 func (q *Queries) DesasociarMedia(ctx context.Context, arg DesasociarMediaParams) error {
 	_, err := q.db.Exec(ctx, desasociarMedia, arg.Ahora, arg.RecetaID, arg.Conservar)
 	return err
+}
+
+const duplicarMedia = `-- name: DuplicarMedia :many
+INSERT INTO media (id, usuario_id, receta_id, clave_miniatura, clave_pantalla, ancho, alto, bytes, creado_en)
+SELECT p.nuevo, $1, NULL, m.clave_miniatura, m.clave_pantalla, m.ancho, m.alto, m.bytes, $2
+FROM unnest($3::uuid[]) WITH ORDINALITY AS o (original, n)
+JOIN unnest($4::uuid[]) WITH ORDINALITY AS p (nuevo, n) ON p.n = o.n
+JOIN media m ON m.id = o.original
+WHERE m.receta_id = $5::uuid
+RETURNING id
+`
+
+type DuplicarMediaParams struct {
+	UsuarioID    uuid.UUID
+	Ahora        time.Time
+	Originales   []uuid.UUID
+	Nuevos       []uuid.UUID
+	RecetaOrigen uuid.UUID
+}
+
+// Copia de una receta (Fase 8): por cada par (original, nuevo), una fila nueva de
+// usuario_id con las mismas claves de archivo, todavía sin receta (la asocia el guardado).
+// Solo de las que siguen en la receta de origen (bloqueada FOR SHARE por la copia).
+func (q *Queries) DuplicarMedia(ctx context.Context, arg DuplicarMediaParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, duplicarMedia,
+		arg.UsuarioID,
+		arg.Ahora,
+		arg.Originales,
+		arg.Nuevos,
+		arg.RecetaOrigen,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const liberarMediaDe = `-- name: LiberarMediaDe :exec

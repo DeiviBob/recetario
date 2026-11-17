@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -128,5 +129,50 @@ func TestAvisoDeCiclo_OcultaLasQueNoVe(t *testing.T) {
 	want := []ResumenRef{{a, "A"}, {c, "C"}, {a, "A"}}
 	if aviso.Codigo != AvisoCicloReferencias || aviso.Ocultas != 1 || !slices.Equal(aviso.Recetas, want) {
 		t.Fatalf("aviso = %+v", aviso)
+	}
+}
+
+func TestQuitarReferencias(t *testing.T) {
+	oculta := uuid.MustParse("0190a1b2-0000-7000-8000-000000000001")
+	visible := uuid.MustParse("0190a1b2-0000-7000-8000-000000000002")
+	ref := func(id uuid.UUID, texto string) string { return "[[" + id.String() + "|" + texto + "]]" }
+	nota := "Ver " + ref(oculta, " bechamel ") + " y " + ref(visible, "caldo")
+	c := Contenido{
+		Nombre:       "Salsa",
+		Ingredientes: []Ingrediente{{Nombre: "Base", Nota: &nota}, {Nombre: "Sal"}},
+		Pasos: []Paso{
+			{Texto: "Calentar la " + ref(oculta, "bechamel") + "."},
+			// Lo que no cumple el patrón queda igual, aunque tenga el id.
+			{Texto: "[[" + oculta.String() + "|]] y [[" + oculta.String() + "|a|b]]"},
+		},
+		Observaciones: []Observacion{{Texto: "Mayúsculas: [[" + strings.ToUpper(oculta.String()) + "|salsa]]"}},
+	}
+	got := QuitarReferencias(c, map[uuid.UUID]bool{oculta: true})
+
+	if want := "Ver bechamel y " + ref(visible, "caldo"); *got.Ingredientes[0].Nota != want {
+		t.Errorf("nota = %q, want %q", *got.Ingredientes[0].Nota, want)
+	}
+	if got.Ingredientes[1].Nota != nil {
+		t.Errorf("nota nil quedó %q", *got.Ingredientes[1].Nota)
+	}
+	if got.Pasos[0].Texto != "Calentar la bechamel." {
+		t.Errorf("paso 0 = %q", got.Pasos[0].Texto)
+	}
+	if got.Pasos[1].Texto != c.Pasos[1].Texto {
+		t.Errorf("paso 1 = %q (no es referencia: no se toca)", got.Pasos[1].Texto)
+	}
+	if got.Observaciones[0].Texto != "Mayúsculas: salsa" {
+		t.Errorf("observación = %q", got.Observaciones[0].Texto)
+	}
+	if ids := IDsDe(ReferenciasDe(got)); !slices.Equal(ids, []uuid.UUID{visible}) {
+		t.Errorf("referencias que quedan = %v", ids)
+	}
+	// El original no cambia (la copia no comparte punteros con la receta leída).
+	if *c.Ingredientes[0].Nota != nota || c.Pasos[0].Texto != "Calentar la "+ref(oculta, "bechamel")+"." {
+		t.Errorf("modificó el contenido original")
+	}
+	// Sin nada que quitar, igual.
+	if sin := QuitarReferencias(c, nil); *sin.Ingredientes[0].Nota != nota {
+		t.Errorf("sin ids cambió la nota: %q", *sin.Ingredientes[0].Nota)
 	}
 }

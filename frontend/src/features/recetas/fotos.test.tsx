@@ -18,7 +18,7 @@ const VACIA = { status: 200, cuerpo: { recetas: [], siguienteCursor: null } };
 
 function receta(cambios: Partial<Receta> = {}): Receta {
   return {
-    id: ID, usuarioId: YO.id, autor: { nick: YO.nick }, visibilidad: "privada", basadaEn: null,
+    id: ID, usuarioId: YO.id, autor: { nick: YO.nick }, visibilidad: "privada", basadaEn: null, basadaEnResuelta: null,
     nombre: "Tarta", porcionesBase: 4, porcionesElegidas: 4, ingredientes: [], pasos: [], observaciones: [],
     fotos: [], tags: [], referencias: [], referenciasResueltas: {}, avisos: [],
     creadaEn: "2026-11-16T10:00:00Z", actualizadaEn: "2026-11-16T10:00:00Z", version: 2, ...cambios,

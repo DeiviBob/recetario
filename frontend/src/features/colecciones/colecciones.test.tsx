@@ -204,7 +204,7 @@ const RECETA_ID = REC(50);
 
 function receta(cambios: Partial<Receta> = {}): Receta {
   return {
-    id: RECETA_ID, usuarioId: OTRA.id, autor: { nick: OTRA.nick }, visibilidad: "publica", basadaEn: null,
+    id: RECETA_ID, usuarioId: OTRA.id, autor: { nick: OTRA.nick }, visibilidad: "publica", basadaEn: null, basadaEnResuelta: null,
     nombre: "Chipa guasu", porcionesBase: 4, porcionesElegidas: 4, ingredientes: [], pasos: [], observaciones: [],
     fotos: [], tags: [], referencias: [], referenciasResueltas: {}, avisos: [],
     creadaEn: "2026-11-16T10:00:00Z", actualizadaEn: "2026-11-16T10:00:00Z", version: 1, ...cambios,

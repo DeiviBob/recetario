@@ -139,7 +139,7 @@ describe("/cuenta: eliminar la cuenta", () => {
 describe("autor @anonimo", () => {
   const receta = (nick: string) => ({
     id: "0193f0a2-0000-7000-8000-000000000001", usuarioId: "00000000-0000-7000-8000-000000000000",
-    autor: { nick }, visibilidad: "publica", basadaEn: null, nombre: "Chipa", porcionesBase: 4,
+    autor: { nick }, visibilidad: "publica", basadaEn: null, basadaEnResuelta: null, nombre: "Chipa", porcionesBase: 4,
     porcionesElegidas: 4, ingredientes: [], pasos: [], observaciones: [], fotos: [], tags: [],
     referencias: [], referenciasResueltas: {}, avisos: [],
     creadaEn: "2026-11-16T10:00:00Z", actualizadaEn: "2026-11-16T10:00:00Z", version: 2,

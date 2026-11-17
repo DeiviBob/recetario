@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -48,8 +49,18 @@ type Detalle struct {
 	Referencias []uuid.UUID
 	// ReferenciasResueltas según quien mira (R8).
 	ReferenciasResueltas map[uuid.UUID]ReferenciaResuelta
+	// BasadaEnResuelta es la original de una copia según quien mira (nil si no es copia).
+	BasadaEnResuelta *BasadaEnResuelta
 	// Avisos solo al guardar (R6).
 	Avisos []Aviso
+}
+
+// BasadaEnResuelta es cómo ve quien mira la receta de la que es copia ("Basada en …
+// de @nick"). Si no la puede ver, solo Disponible = false, sin nombre ni autor (R8).
+type BasadaEnResuelta struct {
+	Disponible bool
+	Nombre     string
+	AutorNick  string
 }
 
 // RecetaQueUsa es una receta de "Usada en" con el nick de su autor.
@@ -180,41 +191,126 @@ func (s *Servicio) Crear(ctx context.Context, usuario uuid.UUID, autenticado boo
 	}
 	var d Detalle
 	err = s.repo.EnTx(ctx, func(ctx context.Context) error {
-		// La cuenta bloqueada serializa las altas del usuario (tope) y espera a un borrado
-		// de cuenta en curso: después de esperarlo, la cuenta ya no está vigente.
-		vigente, err := s.autores.BloquearVigente(ctx, usuario)
-		if err != nil {
+		if err := s.bloquearAlta(ctx, usuario); err != nil {
 			return err
 		}
-		if !vigente {
-			return ErrNoAutenticado
-		}
-		n, err := s.repo.ContarVigentesDe(ctx, usuario, RecetasPorUsuarioMax)
-		if err != nil {
-			return err
-		}
-		if n >= RecetasPorUsuarioMax {
-			return &ErrorValidacion{Campos: []CampoInvalido{{Campo: "recetas", Err: ErrDemasiadasRecetas}}}
-		}
-		// Al crear no hay id propio todavía (R5 no puede pasar) ni referencias previas.
-		refs, err := s.validarReferencias(ctx, usuario, uuid.Nil, listo, nil)
-		if err != nil {
-			return err
-		}
-		id, err := ids.Nuevo()
-		if err != nil {
-			return err
-		}
-		if err := s.repo.Crear(ctx, id, usuario, listo, s.ahora()); err != nil {
-			return err
-		}
-		if err := s.asociarFotos(ctx, usuario, id, listo.Fotos); err != nil {
-			return err
-		}
-		d, err = s.guardarDerivados(ctx, usuario, id, refs)
+		d, err = s.insertar(ctx, usuario, listo, nil)
 		return err
 	})
 	return d, err
+}
+
+// bloquearAlta bloquea la cuenta y verifica el tope (ARQUITECTURA §5 paso 1). La cuenta
+// bloqueada serializa las altas del usuario (tope) y espera a un borrado de cuenta en
+// curso: después de esperarlo, la cuenta ya no está vigente. Es lo primero que bloquea
+// un alta, como el borrado (usuario → recetas → media, §9).
+func (s *Servicio) bloquearAlta(ctx context.Context, usuario uuid.UUID) error {
+	vigente, err := s.autores.BloquearVigente(ctx, usuario)
+	if err != nil {
+		return err
+	}
+	if !vigente {
+		return ErrNoAutenticado
+	}
+	n, err := s.repo.ContarVigentesDe(ctx, usuario, RecetasPorUsuarioMax)
+	if err != nil {
+		return err
+	}
+	if n >= RecetasPorUsuarioMax {
+		return &ErrorValidacion{Campos: []CampoInvalido{{Campo: "recetas", Err: ErrDemasiadasRecetas}}}
+	}
+	return nil
+}
+
+// insertar guarda el contenido ya preparado como receta nueva del usuario (con la
+// cuenta ya bloqueada): referencias, fila, fotos y derivados, en la transacción del contexto.
+func (s *Servicio) insertar(ctx context.Context, usuario uuid.UUID, listo Contenido, basadaEn *BasadaEn) (Detalle, error) {
+	// Al crear no hay id propio todavía (R5 no puede pasar) ni referencias previas.
+	refs, err := s.validarReferencias(ctx, usuario, uuid.Nil, listo, nil)
+	if err != nil {
+		return Detalle{}, err
+	}
+	id, err := ids.Nuevo()
+	if err != nil {
+		return Detalle{}, err
+	}
+	if err := s.repo.Crear(ctx, id, usuario, listo, basadaEn, s.ahora()); err != nil {
+		return Detalle{}, err
+	}
+	if err := s.asociarFotos(ctx, usuario, id, listo.Fotos); err != nil {
+		return Detalle{}, err
+	}
+	return s.guardarDerivados(ctx, usuario, id, refs)
+}
+
+// Copiar guarda una copia privada de una receta que el usuario puede ver (propia o
+// pública; si no → ErrNoEncontrada, como la lectura), con basadaEn = la receta copiada
+// (la inmediata) y su autor (Fase 8, ARQUITECTURA §5 "Copia").
+//
+// Orden de bloqueos: la cuenta de quien copia (tope) y después la original (FOR SHARE,
+// para que sus fotos no cambien mientras se duplican), como el borrado de cuenta
+// (usuario → recetas → media). Al revés, copiar una propia mientras se borra la cuenta
+// sería un deadlock. Las referencias que quien copia no puede ver pasan a texto
+// (§13.33); las fotos son filas nuevas de media con los mismos archivos.
+func (s *Servicio) Copiar(ctx context.Context, usuario uuid.UUID, autenticado bool, id uuid.UUID) (Detalle, error) {
+	if !autenticado {
+		return Detalle{}, ErrNoAutenticado
+	}
+	var d Detalle
+	err := s.repo.EnTx(ctx, func(ctx context.Context) error {
+		if err := s.bloquearAlta(ctx, usuario); err != nil {
+			return err
+		}
+		original, err := s.repo.PorIDParaCopiar(ctx, id)
+		if err != nil {
+			return err
+		}
+		if !original.PuedeVer(usuario, true) {
+			return ErrNoEncontrada
+		}
+		c, err := s.contenidoParaCopia(ctx, usuario, original)
+		if err != nil {
+			return err
+		}
+		listo, err := PrepararContenido(c, ids.Nuevo)
+		if err != nil {
+			return err
+		}
+		d, err = s.insertar(ctx, usuario, listo, &BasadaEn{RecetaID: original.ID, UsuarioID: original.UsuarioID})
+		return err
+	})
+	return d, err
+}
+
+// contenidoParaCopia es el contenido de original como lo puede guardar usuario: sin las
+// referencias que no ve (quedan como texto) y con sus propias copias de las fotos.
+func (s *Servicio) contenidoParaCopia(ctx context.Context, usuario uuid.UUID, original Receta) (Contenido, error) {
+	refs := IDsDe(ReferenciasDe(original.Contenido))
+	visibles, err := s.repo.VisiblesPara(ctx, usuario, refs)
+	if err != nil {
+		return Contenido{}, err
+	}
+	quitar := map[uuid.UUID]bool{}
+	for _, r := range refs {
+		if _, ok := visibles[r]; !ok {
+			quitar[r] = true
+		}
+	}
+	c := QuitarReferencias(original.Contenido, quitar)
+
+	nuevas, err := s.fotos.Duplicar(ctx, usuario, original.ID, MediaIDs(original.Fotos))
+	if err != nil {
+		return Contenido{}, fmt.Errorf("duplicar fotos: %w", err)
+	}
+	c.Fotos = make([]Foto, 0, len(original.Fotos))
+	for _, f := range original.Fotos {
+		// Con la original bloqueada todas siguen en ella; si alguna faltara, no se copia.
+		if nueva, ok := nuevas[f.MediaID]; ok {
+			f.MediaID = nueva
+			c.Fotos = append(c.Fotos, f)
+		}
+	}
+	return c, nil
 }
 
 // validarReferencias aplica R4 y R5 al contenido ya preparado: no se referencia a sí
@@ -327,7 +423,12 @@ func (s *Servicio) detalle(ctx context.Context, r Receta, elegidas int, viewer u
 		return Detalle{}, fmt.Errorf("autor de la receta: %w", err)
 	}
 	refs := IDsDe(ReferenciasDe(r.Contenido))
-	visibles, err := s.repo.VisiblesPara(ctx, viewer, refs)
+	// La original de una copia se resuelve en la misma consulta que las referencias.
+	consultar := refs
+	if r.BasadaEn != nil {
+		consultar = append(slices.Clone(refs), r.BasadaEn.RecetaID)
+	}
+	visibles, err := s.repo.VisiblesPara(ctx, viewer, consultar)
 	if err != nil {
 		return Detalle{}, err
 	}
@@ -336,10 +437,34 @@ func (s *Servicio) detalle(ctx context.Context, r Receta, elegidas int, viewer u
 		nombre, ok := visibles[id]
 		resueltas[id] = ReferenciaResuelta{Disponible: ok, Nombre: nombre}
 	}
+	basada, err := s.resolverBasadaEn(ctx, &r, visibles)
+	if err != nil {
+		return Detalle{}, err
+	}
 	return Detalle{
 		Receta: r, AutorNick: nick, PorcionesElegidas: elegidas, Escalados: escalados,
-		Referencias: refs, ReferenciasResueltas: resueltas, Avisos: []Aviso{},
+		Referencias: refs, ReferenciasResueltas: resueltas, BasadaEnResuelta: basada, Avisos: []Aviso{},
 	}, nil
+}
+
+// resolverBasadaEn arma "Basada en … de @nick" para quien mira (visibles = lo que ve).
+// Si no ve la original (privada ajena o borrada), la respuesta no lleva ni su id ni el
+// de su autor: r.BasadaEn queda nil y solo Disponible = false (R8, §13.4). En la base
+// no cambia nada. nil si no es una copia.
+func (s *Servicio) resolverBasadaEn(ctx context.Context, r *Receta, visibles map[uuid.UUID]string) (*BasadaEnResuelta, error) {
+	if r.BasadaEn == nil {
+		return nil, nil
+	}
+	nombre, ok := visibles[r.BasadaEn.RecetaID]
+	if !ok {
+		r.BasadaEn = nil
+		return &BasadaEnResuelta{}, nil
+	}
+	nick, err := s.autores.NickDe(ctx, r.BasadaEn.UsuarioID)
+	if err != nil {
+		return nil, fmt.Errorf("autor de la original: %w", err)
+	}
+	return &BasadaEnResuelta{Disponible: true, Nombre: nombre, AutorNick: nick}, nil
 }
 
 // propia lee la receta y verifica que el usuario sea el dueño (R12): si no la

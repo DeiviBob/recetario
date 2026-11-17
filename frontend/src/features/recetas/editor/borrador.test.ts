@@ -20,7 +20,7 @@ const RECETA: Receta = {
   usuarioId: "0193b2a4-0000-7000-8000-000000000001",
   autor: { nick: "david_93" },
   visibilidad: "privada",
-  basadaEn: null,
+  basadaEn: null, basadaEnResuelta: null,
   nombre: "Salsa crema",
   porcionesBase: 4,
   porcionesElegidas: 4,

@@ -136,10 +136,24 @@ func (r *Repositorio) Huerfanas(ctx context.Context, limite time.Time, maximo in
 }
 
 // Borrar implementa media.Repositorio.
-func (r *Repositorio) Borrar(ctx context.Context, id uuid.UUID) (bool, error) {
-	n, err := r.q(ctx).BorrarMedia(ctx, id)
+func (r *Repositorio) Borrar(ctx context.Context, id uuid.UUID) (bool, bool, error) {
+	f, err := r.q(ctx).BorrarMedia(ctx, id)
 	if err != nil {
-		return false, fmt.Errorf("borrar media: %w", err)
+		return false, false, fmt.Errorf("borrar media: %w", err)
 	}
-	return n == 1, nil
+	return f.Borrada, f.EnUso, nil
+}
+
+// Duplicar implementa media.Repositorio.
+func (r *Repositorio) Duplicar(ctx context.Context, usuario, recetaOrigen uuid.UUID, originales, nuevos []uuid.UUID, ahora time.Time) ([]uuid.UUID, error) {
+	if len(originales) == 0 {
+		return nil, nil
+	}
+	creadas, err := r.q(ctx).DuplicarMedia(ctx, DuplicarMediaParams{
+		UsuarioID: usuario, Ahora: ahora, Originales: originales, Nuevos: nuevos, RecetaOrigen: recetaOrigen,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("duplicar media: %w", err)
+	}
+	return creadas, nil
 }

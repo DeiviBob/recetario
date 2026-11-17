@@ -3,6 +3,7 @@ package recetas
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -213,3 +214,53 @@ func (e *RecetaEnUso) Error() string { return ErrRecetaEnUso.Error() }
 
 // Unwrap permite errors.Is(err, ErrRecetaEnUso) y Codigo(err).
 func (e *RecetaEnUso) Unwrap() error { return ErrRecetaEnUso }
+
+// QuitarReferencias devuelve una copia de c en la que cada referencia a un id de
+// quitar se reemplaza por su texto visible (recortado, como lo muestra el front).
+// Lo usa la copia de una receta: quien copia no puede referenciar recetas que no ve,
+// y el texto ya lo veía como "bechamel (receta no disponible)" (ARQUITECTURA §13.33).
+// Lo demás (referencias que quedan y texto común) queda exactamente igual.
+func QuitarReferencias(c Contenido, quitar map[uuid.UUID]bool) Contenido {
+	out := c
+	out.Ingredientes = slices.Clone(c.Ingredientes)
+	for i, ing := range out.Ingredientes {
+		if ing.Nota != nil {
+			nota := quitarEnTexto(*ing.Nota, quitar)
+			out.Ingredientes[i].Nota = &nota
+		}
+	}
+	out.Pasos = slices.Clone(c.Pasos)
+	for i := range out.Pasos {
+		out.Pasos[i].Texto = quitarEnTexto(out.Pasos[i].Texto, quitar)
+	}
+	out.Observaciones = slices.Clone(c.Observaciones)
+	for i := range out.Observaciones {
+		out.Observaciones[i].Texto = quitarEnTexto(out.Observaciones[i].Texto, quitar)
+	}
+	return out
+}
+
+// quitarEnTexto aplica las mismas condiciones que ParsearReferencias: solo cambia
+// lo que el parser reconoce como referencia a un id de quitar.
+func quitarEnTexto(texto string, quitar map[uuid.UUID]bool) string {
+	if len(quitar) == 0 {
+		return texto
+	}
+	var b strings.Builder
+	desde := 0
+	for _, m := range patronRef.FindAllStringSubmatchIndex(texto, -1) {
+		visible := strings.TrimSpace(texto[m[4]:m[5]])
+		if visible == "" || utf8.RuneCountInString(visible) > RefTextoMax {
+			continue
+		}
+		id, err := uuid.Parse(texto[m[2]:m[3]])
+		if err != nil || !quitar[id] {
+			continue
+		}
+		b.WriteString(texto[desde:m[0]])
+		b.WriteString(visible)
+		desde = m[1]
+	}
+	b.WriteString(texto[desde:])
+	return b.String()
+}

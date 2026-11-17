@@ -22,7 +22,7 @@ function receta(cambios: Partial<Receta> = {}): Receta {
     usuarioId: YO.id,
     autor: { nick: YO.nick },
     visibilidad: "publica",
-    basadaEn: null,
+    basadaEn: null, basadaEnResuelta: null,
     nombre: "Salsa crema",
     porcionesBase: 4,
     porcionesElegidas: 4,

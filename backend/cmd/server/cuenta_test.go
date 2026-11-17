@@ -108,7 +108,8 @@ func armarEscenario(t *testing.T, p *pila) escenarioCuenta {
 			t.Fatalf("agregar a la colección de Beto: %d", s)
 		}
 	}
-	// La salsa de Beto es "basada en" R1 de Ana (las copias llegan en la Fase 8).
+	// La salsa de Beto es "basada en" R1 de Ana (por SQL: su contenido no es una copia; las copias
+	// reales por la API están en copias_test.go).
 	if _, err := pool.Exec(t.Context(), `UPDATE recetas SET basada_en_receta_id = $1, basada_en_usuario_id = $2 WHERE id = $3`,
 		e.r1, e.anaID, e.salsa); err != nil {
 		t.Fatal(err)
@@ -242,10 +243,21 @@ func verificarCuentaCerrada(t *testing.T, p *pila, e escenarioCuenta) {
 	if recetaFoto2 != nil {
 		t.Errorf("la foto de la privada sigue asociada a %v", recetaFoto2)
 	}
-	// R15: la copia de Beto ya no apunta a Ana (también con "No").
-	_, salsa, _ := p.detalle(e.beto.token, e.salsa)
-	if salsa.BasadaEn == nil || salsa.BasadaEn.UsuarioID != idAnonimo.String() {
+	// R15: la copia de Beto ya no apunta a Ana (también con "No"). En la base, siempre;
+	// en la respuesta, basadaEn solo viene si Beto ve R1 (con "Sí"; con "No" es null, §13.4).
+	var basadaUsuario uuid.UUID
+	if err := pool.QueryRow(ctx, `SELECT basada_en_usuario_id FROM recetas WHERE id = $1`, e.salsa).Scan(&basadaUsuario); err != nil {
+		t.Fatal(err)
+	}
+	if basadaUsuario != idAnonimo {
+		t.Errorf("basada_en_usuario_id = %v, se esperaba el anónimo", basadaUsuario)
+	}
+	_, salsa, cuerpoSalsa := p.detalle(e.beto.token, e.salsa)
+	if salsa.BasadaEn != nil && salsa.BasadaEn.UsuarioID != idAnonimo.String() {
 		t.Errorf("basadaEn = %+v, se esperaba el anónimo", salsa.BasadaEn)
+	}
+	if strings.Contains(cuerpoSalsa, e.anaID.String()) {
+		t.Errorf("la copia todavía muestra el id de la cuenta borrada: %s", cuerpoSalsa)
 	}
 }
 
