@@ -461,8 +461,8 @@ referencias `[[…]]`). Sin migración de datos: ingredientes y pasos ya son JSO
       sección (sus ítems pasan a la anterior o quedan sin sección), accesible con teclado.
 - [x] Copias conservan secciones y rangos; la búsqueda no indexa los títulos; referencias y fotos no cambian.
 - [x] e2e con 3 secciones de ingredientes, 2 de pasos y un rango; `make lint test` en verde.
-- [ ] `docs/spec-receta.md` §1, R2 y §5: el archivo está en solo lectura; el cambio está listo
-      para aplicar (lo vigente mientras tanto: ARQUITECTURA §13.39 y §13.40, que mandan sobre el spec).
+- [x] `docs/spec-receta.md` actualizado (§1 estructura y secciones, R2 con rango, §5 escalado de
+      rangos), coherente con ARQUITECTURA §13.39 y §13.40.
 
 Verificado:
 - Dominio (`internal/recetas/dominio_secciones_test.go`, `dominio_cantidad_test.go`): recorte y `null`

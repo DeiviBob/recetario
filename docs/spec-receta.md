@@ -18,13 +18,16 @@ Receta
 │   ├─ id
 │   ├─ orden         posición en la lista
 │   ├─ nombre        texto, obligatorio
-│   ├─ cantidad?     número > 0, o vacío ("c/n", "a gusto")
+│   ├─ cantidad?     número > 0, o vacío ("c/n", "a gusto"); en un rango, el mínimo
+│   ├─ cantidadMax?  máximo de un rango ("60–70 ml"): cantidad < cantidadMax
 │   ├─ unidad?       texto (g, ml, cucharada, unidad…)
-│   └─ nota?         texto; puede tener referencias a otras recetas
+│   ├─ nota?         texto; puede tener referencias a otras recetas
+│   └─ seccion?      título del grupo ("Para el relleno"), 1 a 100 caracteres
 ├─ pasos[]
 │   ├─ id
 │   ├─ orden
-│   └─ texto         puede tener referencias a otras recetas
+│   ├─ texto         puede tener referencias a otras recetas
+│   └─ seccion?      título del grupo ("Armado"); independiente de los ingredientes
 ├─ fotos[]           máximo 10
 │   ├─ id
 │   ├─ orden         la primera es la portada
@@ -39,6 +42,18 @@ Receta
 ├─ actualizadaEn
 └─ versión           para detectar ediciones simultáneas
 ```
+
+**Secciones** (`seccion`): una receta se puede escribir por partes ("Para la masa", "Para el
+relleno"). No son otras recetas (eso son las referencias, §2): son títulos dentro de la misma.
+
+- Los ingredientes (o pasos) **seguidos** con la misma sección forman un grupo bajo ese título.
+  Si el mismo título aparece en dos tramos separados, son dos grupos (se respeta el orden).
+- Ingredientes y pasos tienen secciones independientes: no tienen por qué coincidir.
+- Se recorta; vacía = sin sección. Hasta 100 caracteres y 20 títulos distintos por lista
+  ("distintos" = mismo texto exacto: `Masa` y `masa` son dos).
+- Los pasos se numeran de corrido en toda la receta (1..N), con los títulos intercalados.
+- Una receta sin secciones se ve como una lista simple.
+- Las copias conservan las secciones; la búsqueda no las tiene en cuenta.
 
 ## 2. Referencias a otras recetas
 
@@ -85,7 +100,7 @@ Palabras que describen la receta y sirven para encontrarla:
 | # | Regla |
 |---|---|
 | R1 | `nombre` no vacío y `porcionesBase ≥ 1`. |
-| R2 | `cantidad` es un número mayor que 0 o está vacía. Nunca texto. ("½" se guarda como 0.5.) |
+| R2 | `cantidad` es un número mayor que 0 o está vacía. Nunca texto. ("½" se guarda como 0.5.) Un rango ("60-70") guarda `cantidad` = mínimo y `cantidadMax` = máximo, con `0 < cantidad < cantidadMax ≤ 1.000.000`; sin `cantidad` no hay `cantidadMax`. |
 | R3 | Ingredientes y pasos mantienen un orden explícito y estable. |
 | R4 | Las referencias se derivan del texto (§2). Se puede referenciar una receta propia o una pública de otra persona. |
 | R5 | Una receta no se puede referenciar a sí misma. |
@@ -109,6 +124,12 @@ cantidadMostrada = cantidad × (porcionesElegidas / porcionesBase)
 ```
 
 - Los ingredientes sin cantidad ("c/n", "a gusto") no cambian.
+- En un rango se escalan los dos extremos con las mismas reglas y se muestran con guion
+  corto: "60–70 ml", "½–1 taza". En g/kg y ml/l la unidad la decide el máximo (si al
+  escalar queda 900–1100 g, se ve "0,9–1,1 kg"), salvo que el mínimo, en esa unidad,
+  redondee a 0 o al mínimo de la precisión: ahí cada extremo va en la suya ("4 g–4 kg").
+  Sin escalar no se convierte ("3–1500 ml"). El plural va según el máximo, y si los dos
+  extremos redondean igual se muestra un solo valor. Detalle en ARQUITECTURA §5.1 y §13.40.
 - Los números dentro del texto de los pasos **no** se escalan.
 - Mínimo 1 porción.
 - El backend ofrece "dame la receta para N porciones"; las apps aplican la

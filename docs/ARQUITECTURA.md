@@ -875,7 +875,8 @@ Editor:
     título; códigos nuevos `demasiadas_secciones` y `rango_invalido`. Los pasos se numeran de corrido
     (1..N) con los títulos intercalados. La búsqueda no indexa los títulos; las copias los copian tal
     cual. En el editor las secciones son filas de título intercaladas (cada ítem es del título de
-    arriba); un título vacío deja sus ítems sin sección. Decisión confirmada en la Fase 10.
+    arriba); un título vacío deja sus ítems sin sección. Decisión confirmada en la Fase 10. El spec
+    (§1, R2, §5) ya lo incluye.
 40. **Cantidades con rango** (Fase 10): `cantidadMax` opcional, `cantidad` es el mínimo (§5.1). Al
     mostrar, en métricas la unidad la decide el máximo, **salvo** que el mínimo en esa unidad redondee
     a 0 o al mínimo de la precisión: entonces cada extremo va en su propia unidad con su regla
