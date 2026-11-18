@@ -75,6 +75,7 @@ La configuración tiene valores por defecto para desarrollo. Para cambiar algo, 
 | `make seed` | Datos de prueba en la base de desarrollo (`SEED_USUARIOS=500`) |
 | `make cuenta-sistema` / `rotar=1` | Crea `@recetario` e imprime su contraseña una vez / contraseña nueva y cierra sus sesiones |
 | `make carga` / `make carga-migrar` / `make carga-k6` | Prueba de carga (ver abajo) |
+| `make respaldo nombre=...` / `make restaurar desde=...` / `make verificar-media` | Respaldo de la base y las fotos (ver abajo) |
 
 Antes de dar algo por terminado: `make lint test`.
 
@@ -115,6 +116,54 @@ Criterio: **p95 < 150 ms en cada endpoint** (el ingreso, por argon2id, < 500 ms)
 Deja `carga/resultado.json` (resumen de k6) y `carga/informe.txt` (las queries más caras,
 índices sin uso y lecturas secuenciales, de `pg_stat_statements`). Las escrituras de k6 las
 hacen cuentas `k6_*` nuevas en cada corrida y quedan en la base de carga.
+
+## Respaldar y restaurar
+
+```sh
+make respaldo nombre=plantillas                       # → respaldos/2026-11-18-1530-plantillas/
+make restaurar desde=respaldos/2026-11-18-1530-plantillas
+make verificar-media                                   # filas de media sin archivos / archivos sin fila
+```
+
+Respaldan la base de `DATABASE_URL` y las fotos de `MEDIA_DIR` (por defecto
+`backend/data/media`). Antes, **apagá la API** (`make back`): si está conectada a esa base, los
+dos comandos frenan (la buscan en `pg_stat_activity` por su `application_name`, `recetario-api`;
+una API compilada antes de este cambio no se detecta).
+
+**`make respaldo`** crea `respaldos/<AAAA-MM-DD-HHMM>-<nombre>/` (hora UTC; `destino=` cambia
+el directorio) con:
+
+- `recetario.dump`: `pg_dump -Fc` corrido dentro del contenedor (`docker compose exec`, misma
+  versión de Postgres), **sin las filas de `sesiones`** (después de restaurar, todos vuelven a
+  ingresar);
+- `media.tar`: las fotos, sin comprimir (los JPEG ya están comprimidos), bajo `media/`;
+- `manifiesto.json`: versión de goose y de Postgres, cantidad de usuarios, recetas y filas de
+  media, y tamaño y sha256 de cada archivo.
+
+Antes de empezar, controla que haya lugar en el disco para el tamaño de la base más el de las
+fotos, con un 10 % de margen. Mientras trabaja, la carpeta se llama `….incompleto`: si se corta,
+no queda nada con nombre de respaldo terminado.
+
+**`make restaurar` borra todo lo actual**: la base de `DATABASE_URL` y `MEDIA_DIR`. En orden:
+
+1. Se niega a correr contra `recetario_carga` y `recetario_e2e`.
+2. Controla que haya lugar para extraer `media.tar` al lado de `MEDIA_DIR` (+10 %).
+3. Verifica tamaño y sha256 de los dos archivos contra el manifiesto. Si uno no coincide, frena.
+4. Pide que escribas el nombre de la base para confirmar.
+5. Extrae las fotos en `MEDIA_DIR.restaurando`. Si falla, no tocó nada.
+6. Borra y crea la base, la carga con `pg_restore --no-owner` y aplica las migraciones
+   pendientes (como `make migrate`).
+7. Pone las fotos nuevas en lugar de `MEDIA_DIR` y compara las cantidades con el manifiesto.
+   También verifica que toda fila de media tenga sus dos archivos (igual que
+   `make verificar-media`). Termina con error si algo no coincide.
+
+> **Guardá una copia fuera de esta máquina.** `respaldos/` está en `.gitignore` y en el mismo
+> disco que la base: si se rompe el disco o se borra el volumen de Docker, se pierden los dos.
+> Copiá la carpeta entera (los tres archivos) a un disco externo o a la nube. Para comprobar una
+> copia, `shasum -a 256 media.tar recetario.dump` tiene que dar lo mismo que el manifiesto.
+
+El respaldo manual `respaldos/plantillas-2026-11-18/` es anterior a estos comandos. No tiene
+manifiesto, así que `make restaurar` no lo acepta.
 
 ## Estructura
 

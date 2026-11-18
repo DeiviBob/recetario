@@ -43,7 +43,7 @@ func correr() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	pool, err := db.Conectar(ctx, cfg.DatabaseURL)
+	pool, err := db.ConectarComo(ctx, cfg.DatabaseURL, db.NombreAPI)
 	if err != nil {
 		return err
 	}

@@ -163,6 +163,12 @@ linters:
     rules:
       - path: _test\.go
         linters: [gosec, noctx, bodyclose]
+      # cmd/respaldo es una herramienta de operación: las rutas (carpeta del respaldo,
+      # MEDIA_DIR) las elige quien la corre. Lo que viene de afuera, las entradas de
+      # media.tar, se extrae con os.Root y filepath.IsLocal (tar.go).
+      - path: cmd/respaldo/
+        linters: [gosec]
+        text: "G304|G703"
 
 formatters:
   enable:

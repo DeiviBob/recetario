@@ -556,6 +556,13 @@ mismas condiciones por campo.
   el autor borra la cuenta con "No" → sus filas se liberan y se limpian, los archivos quedan para
   la copia; con "Sí" → su media pasa al anónimo; quien copió borra la cuenta → igual del otro
   lado; las dos → la última fila limpiada se lleva los archivos.
+- **Respaldo** (`cmd/respaldo`, `make respaldo` / `make restaurar`; README): la base va en un
+  `pg_dump -Fc` (sin filas de `sesiones`), las fotos en un tar con `manifiesto.json` (cantidades,
+  sha256). Para no respaldar a mitad de una escritura, la API conecta con
+  `application_name = recetario-api` (`db.NombreAPI`) y el comando frena si la ve en
+  `pg_stat_activity`. Restaurar extrae las fotos antes de tocar la base y reemplaza `MEDIA_DIR`
+  al final, con renombres. `make verificar-media` informa filas sin archivos y archivos sin fila
+  (estos últimos son esperables, ver arriba).
 
 ## 9. Borrado de cuenta (soft delete)
 

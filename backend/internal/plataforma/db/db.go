@@ -21,11 +21,23 @@ type DBTX interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
+// NombreAPI es el application_name con el que conecta el servidor. Lo busca
+// cmd/respaldo en pg_stat_activity para no respaldar ni restaurar con la API escribiendo.
+const NombreAPI = "recetario-api"
+
 // Conectar abre el pool y verifica que la base responda.
 func Conectar(ctx context.Context, url string) (*pgxpool.Pool, error) {
+	return ConectarComo(ctx, url, "")
+}
+
+// ConectarComo es Conectar con un application_name (vacío = el de la URL o ninguno).
+func ConectarComo(ctx context.Context, url, nombre string) (*pgxpool.Pool, error) {
 	cfg, err := pgxpool.ParseConfig(url)
 	if err != nil {
 		return nil, fmt.Errorf("parsear DATABASE_URL: %w", err)
+	}
+	if nombre != "" {
+		cfg.ConnConfig.RuntimeParams["application_name"] = nombre
 	}
 	// JIT no ayuda en consultas cortas como las de esta app: en la carga de la
 	// Fase 5 compilar costaba más que ejecutar (hasta ~175 ms en una búsqueda).

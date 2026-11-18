@@ -30,7 +30,7 @@ OAPI_CONFIGS := $(wildcard backend/oapi-codegen/*.yaml)
 
 .PHONY: help setup db-up db-down migrate migrate-down migration gen back front \
         test test-back test-front test-e2e test-e2e-estres lint lint-back lint-front auditar seed \
-        carga carga-migrar carga-k6 cuenta-sistema
+        carga carga-migrar carga-k6 cuenta-sistema respaldo restaurar verificar-media
 
 help: ## Lista los comandos
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-16s %s\n", $$1, $$2}'
@@ -71,6 +71,20 @@ front: ## Corre Vite en :5173 (proxy /api → :8080)
 
 cuenta-sistema: ## Crea la cuenta oficial @recetario e imprime su contraseña UNA vez (rotar=1: contraseña nueva y cierra sus sesiones)
 	cd backend && go run ./cmd/cuenta-sistema $(if $(rotar),--rotar)
+
+# Respaldo de la base de DATABASE_URL y de MEDIA_DIR (README, "Respaldar y restaurar"). El
+# comando corre desde backend/, así MEDIA_DIR (por defecto ./data/media) significa lo mismo
+# que para la API; las rutas de nombre/desde/destino se toman desde la raíz del repo.
+respaldo: db-up ## Respalda base + fotos en respaldos/<fecha>-<nombre>/: make respaldo nombre=etiqueta [destino=dir]
+	@test -n "$(nombre)" || (echo "Uso: make respaldo nombre=etiqueta [destino=respaldos]" && exit 1)
+	cd backend && go run ./cmd/respaldo respaldar --nombre "$(nombre)" --destino "$(abspath $(or $(destino),respaldos))"
+
+restaurar: db-up ## BORRA la base y MEDIA_DIR y los repone desde un respaldo: make restaurar desde=respaldos/<carpeta>
+	@test -n "$(desde)" || (echo "Uso: make restaurar desde=respaldos/<carpeta>" && exit 1)
+	cd backend && go run ./cmd/respaldo restaurar --desde "$(abspath $(desde))"
+
+verificar-media: db-up ## Filas de media sin sus archivos y archivos sin fila en MEDIA_DIR
+	cd backend && go run ./cmd/respaldo verificar-media
 
 test: test-back test-front test-e2e ## Tests de back (necesita Docker) y front (Vitest + Playwright)
 
