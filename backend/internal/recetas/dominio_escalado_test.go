@@ -9,6 +9,7 @@ import (
 
 type entradaEscalado struct {
 	Cantidad          *float64 `json:"cantidad"`
+	CantidadMax       *float64 `json:"cantidadMax"`
 	Unidad            *string  `json:"unidad"`
 	PorcionesBase     int      `json:"porcionesBase"`
 	PorcionesElegidas int      `json:"porcionesElegidas"`
@@ -19,7 +20,7 @@ func TestCantidadMostrada_CasosCompartidos(t *testing.T) {
 	for _, c := range archivo.Casos {
 		t.Run(c.Nombre, func(t *testing.T) {
 			e := c.Entrada
-			got, err := CantidadMostrada(e.Cantidad, e.Unidad, e.PorcionesBase, e.PorcionesElegidas)
+			got, err := CantidadMostrada(e.Cantidad, e.CantidadMax, e.Unidad, e.PorcionesBase, e.PorcionesElegidas)
 			if !c.TieneEsperado {
 				if Codigo(err) != c.Error {
 					t.Fatalf("CantidadMostrada(%+v) = %v, %v; se esperaba error %q", e, got, err, c.Error)

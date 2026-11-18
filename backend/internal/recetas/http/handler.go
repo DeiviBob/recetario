@@ -269,11 +269,12 @@ func contenidoDe(b RecetaEntrada) recetas.Contenido {
 	}
 	for i, ing := range b.Ingredientes {
 		c.Ingredientes[i] = recetas.Ingrediente{
-			ID: idDe(ing.Id), Nombre: ing.Nombre, Cantidad: ing.Cantidad, Unidad: ing.Unidad, Nota: ing.Nota,
+			ID: idDe(ing.Id), Nombre: ing.Nombre, Cantidad: ing.Cantidad, CantidadMax: ing.CantidadMax,
+			Unidad: ing.Unidad, Nota: ing.Nota, Seccion: ing.Seccion,
 		}
 	}
 	for i, p := range b.Pasos {
-		c.Pasos[i] = recetas.Paso{ID: idDe(p.Id), Texto: p.Texto}
+		c.Pasos[i] = recetas.Paso{ID: idDe(p.Id), Texto: p.Texto, Seccion: p.Seccion}
 	}
 	for i, o := range b.Observaciones {
 		c.Observaciones[i] = recetas.Observacion{ID: idDe(o.Id), Texto: o.Texto}
@@ -335,12 +336,14 @@ func recetaJSON(d recetas.Detalle) Receta {
 	}
 	for i, e := range d.Escalados {
 		r.Ingredientes[i] = Ingrediente{
-			Id: e.ID, Orden: e.Orden, Nombre: e.Nombre, Cantidad: e.Cantidad, Unidad: e.Unidad, Nota: e.Nota,
-			CantidadEscalada: e.CantidadEscalada, CantidadMostrada: e.CantidadMostrada,
+			Id: e.ID, Orden: e.Orden, Nombre: e.Nombre, Cantidad: e.Cantidad, CantidadMax: e.CantidadMax,
+			Unidad: e.Unidad, Nota: e.Nota, Seccion: e.Seccion,
+			CantidadEscalada: e.CantidadEscalada, CantidadMaxEscalada: e.CantidadMaxEscalada,
+			CantidadMostrada: e.CantidadMostrada,
 		}
 	}
 	for i, p := range d.Pasos {
-		r.Pasos[i] = Paso{Id: p.ID, Orden: p.Orden, Texto: p.Texto}
+		r.Pasos[i] = Paso{Id: p.ID, Orden: p.Orden, Texto: p.Texto, Seccion: p.Seccion}
 	}
 	for i, o := range d.Observaciones {
 		r.Observaciones[i] = Observacion{Id: o.ID, Texto: o.Texto}

@@ -9,11 +9,18 @@ import {
   campoDeFila,
   entradaDesdeBorrador,
   erroresDelServidor,
+  esSeccion,
   estaSucio,
   reducerBorrador,
   textoDeCantidad,
+  textoDeRango,
   type BorradorReceta,
+  type FilaIngrediente,
+  type FilaSeccion,
 } from "./borrador";
+
+/** Los ingredientes del borrador, sin las filas de título. */
+const ingredientes = (b: BorradorReceta) => b.ingredientes.filter((f): f is FilaIngrediente => !esSeccion(f));
 
 const RECETA: Receta = {
   id: "0193f0a2-7c1e-7b3a-9d2f-1a2b3c4d5e6f",
@@ -25,12 +32,12 @@ const RECETA: Receta = {
   porcionesBase: 4,
   porcionesElegidas: 4,
   ingredientes: [
-    { id: "i1", orden: 0, nombre: "Bechamel", cantidad: 500, unidad: "ml", nota: null, cantidadEscalada: 500, cantidadMostrada: "500 ml" },
-    { id: "i2", orden: 1, nombre: "Harina", cantidad: 1.5, unidad: "taza", nota: null, cantidadEscalada: 1.5, cantidadMostrada: "1 ½ tazas" },
-    { id: "i3", orden: 2, nombre: "Hojas", cantidad: 2, unidad: "manojo", nota: "frescas", cantidadEscalada: 2, cantidadMostrada: "2 manojo" },
-    { id: "i4", orden: 3, nombre: "Sal", cantidad: null, unidad: null, nota: "a gusto", cantidadEscalada: null, cantidadMostrada: null },
+    { id: "i1", orden: 0, nombre: "Bechamel", cantidad: 500, cantidadMax: null, unidad: "ml", nota: null, seccion: null, cantidadEscalada: 500, cantidadMaxEscalada: null, cantidadMostrada: "500 ml" },
+    { id: "i2", orden: 1, nombre: "Harina", cantidad: 1.5, cantidadMax: null, unidad: "taza", nota: null, seccion: null, cantidadEscalada: 1.5, cantidadMaxEscalada: null, cantidadMostrada: "1 ½ tazas" },
+    { id: "i3", orden: 2, nombre: "Hojas", cantidad: 2, cantidadMax: null, unidad: "manojo", nota: "frescas", seccion: null, cantidadEscalada: 2, cantidadMaxEscalada: null, cantidadMostrada: "2 manojo" },
+    { id: "i4", orden: 3, nombre: "Sal", cantidad: null, cantidadMax: null, unidad: null, nota: "a gusto", seccion: null, cantidadEscalada: null, cantidadMaxEscalada: null, cantidadMostrada: null },
   ],
-  pasos: [{ id: "p1", orden: 0, texto: "Calentar." }],
+  pasos: [{ id: "p1", orden: 0, texto: "Calentar.", seccion: null }],
   observaciones: [{ id: "o1", texto: "Rica." }],
   fotos: [],
   tags: ["salsa"],
@@ -60,7 +67,8 @@ describe("textoDeCantidad", () => {
 describe("borrador ↔ API", () => {
   it("ida y vuelta conserva ids, cantidades y unidades", () => {
     const b = borradorDesdeReceta(RECETA);
-    expect(b.ingredientes.map((i) => [i.cantidad, i.unidad, i.otra])).toEqual([
+    expect(b.ingredientes.every((f) => !esSeccion(f))).toBe(true);
+    expect(ingredientes(b).map((i) => [i.cantidad, i.unidad, i.otra])).toEqual([
       ["500", "ml", false],
       ["1 ½", "taza", false],
       ["2", "manojo", true],
@@ -69,12 +77,12 @@ describe("borrador ↔ API", () => {
     const r = entradaDesdeBorrador(b);
     if (!r.ok) throw new Error(JSON.stringify(r.errores));
     expect(r.entrada.ingredientes).toEqual([
-      { id: "i1", nombre: "Bechamel", cantidad: 500, unidad: "ml", nota: null },
-      { id: "i2", nombre: "Harina", cantidad: 1.5, unidad: "taza", nota: null },
-      { id: "i3", nombre: "Hojas", cantidad: 2, unidad: "manojo", nota: "frescas" },
-      { id: "i4", nombre: "Sal", cantidad: null, unidad: null, nota: "a gusto" },
+      { id: "i1", nombre: "Bechamel", cantidad: 500, cantidadMax: null, unidad: "ml", nota: null, seccion: null },
+      { id: "i2", nombre: "Harina", cantidad: 1.5, cantidadMax: null, unidad: "taza", nota: null, seccion: null },
+      { id: "i3", nombre: "Hojas", cantidad: 2, cantidadMax: null, unidad: "manojo", nota: "frescas", seccion: null },
+      { id: "i4", nombre: "Sal", cantidad: null, cantidadMax: null, unidad: null, nota: "a gusto", seccion: null },
     ]);
-    expect(r.entrada.pasos).toEqual([{ id: "p1", texto: "Calentar." }]);
+    expect(r.entrada.pasos).toEqual([{ id: "p1", texto: "Calentar.", seccion: null }]);
     expect(r.entrada.fotos).toEqual([]);
     expect(r.entrada.porcionesBase).toBe(4);
   });
@@ -145,11 +153,11 @@ describe("reducer", () => {
     let b = borradorDesdeReceta(RECETA);
     const [a, , c] = b.ingredientes.map((i) => i.clave);
     b = reducerBorrador(b, { tipo: "mover", lista: "ingredientes", clave: c ?? "", delta: -1 });
-    expect(b.ingredientes.map((i) => i.nombre)).toEqual(["Bechamel", "Hojas", "Harina", "Sal"]);
+    expect(ingredientes(b).map((i) => i.nombre)).toEqual(["Bechamel", "Hojas", "Harina", "Sal"]);
     b = reducerBorrador(b, { tipo: "mover", lista: "ingredientes", clave: a ?? "", delta: -1 });
-    expect(b.ingredientes[0]?.nombre).toBe("Bechamel");
+    expect(ingredientes(b)[0]?.nombre).toBe("Bechamel");
     b = reducerBorrador(b, { tipo: "quitar", lista: "ingredientes", clave: a ?? "" });
-    expect(b.ingredientes.map((i) => i.nombre)).toEqual(["Hojas", "Harina", "Sal"]);
+    expect(ingredientes(b).map((i) => i.nombre)).toEqual(["Hojas", "Harina", "Sal"]);
   });
 
   it("agrega tags normalizados sin repetir y limpia el pendiente", () => {
@@ -215,5 +223,149 @@ describe("fotos", () => {
     );
     expect(errores[campoDeFila("fotos", b.fotos[1]?.clave ?? "", "mediaId")]).toBe("foto_invalida");
     expect(errores.fotos).toBe("demasiados_elementos");
+  });
+});
+
+describe("rangos", () => {
+  it.each([
+    [60, 70, "60-70"],
+    [0.5, 1, "½-1"],
+    [1.5, 2, "1 ½-2"],
+    [500, null, "500"],
+    [null, null, ""],
+  ] as const)("textoDeRango(%s, %s) → %s", (min, max, texto) => {
+    expect(textoDeRango(min, max)).toBe(texto);
+  });
+
+  it("parsea el rango al guardar y lo devuelve en el mismo campo", () => {
+    const b = borradorVacio();
+    const clave = b.ingredientes[0]?.clave ?? "";
+    const con = (cantidad: string) =>
+      entradaDesdeBorrador(reducerBorrador({ ...b, nombre: "X" }, { tipo: "ingrediente", clave, cambios: { nombre: "Leche", cantidad } }));
+    const r = con("60 a 70");
+    expect(r.ok && [r.entrada.ingredientes[0]?.cantidad, r.entrada.ingredientes[0]?.cantidadMax]).toEqual([60, 70]);
+    const invertido = con("70-60");
+    expect(invertido.ok ? null : invertido.errores[campoDeFila("ingredientes", clave, "cantidad")]).toBe("rango_invalido");
+  });
+});
+
+describe("secciones", () => {
+  const ing = (id: string, nombre: string, seccion: string | null, cantidad: number | null = null, cantidadMax: number | null = null) => ({
+    id, orden: 0, nombre, cantidad, cantidadMax, unidad: null, nota: null, seccion,
+    cantidadEscalada: cantidad, cantidadMaxEscalada: cantidadMax, cantidadMostrada: null,
+  });
+  const CON_SECCIONES: Receta = {
+    ...RECETA,
+    ingredientes: [
+      ing("i1", "Harina", "Masa"),
+      ing("i2", "Manteca", "Masa"),
+      ing("i3", "Acelga", "Relleno"),
+      ing("i4", "Leche", null, 60, 70),
+      ing("i5", "Sal", "Masa"),
+    ],
+    pasos: [
+      { id: "p1", orden: 0, texto: "Amasar.", seccion: null },
+      { id: "p2", orden: 1, texto: "Armar.", seccion: "Armado" },
+    ],
+  };
+  const forma = (b: BorradorReceta, lista: "ingredientes" | "pasos") =>
+    b[lista].map((f) => (esSeccion(f) ? `#${f.titulo}` : "nombre" in f ? f.nombre : f.texto));
+
+  it("API → borrador: un título cada vez que cambia la sección (volver a null = título vacío)", () => {
+    const b = borradorDesdeReceta(CON_SECCIONES);
+    expect(forma(b, "ingredientes")).toEqual(["#Masa", "Harina", "Manteca", "#Relleno", "Acelga", "#", "Leche", "#Masa", "Sal"]);
+    expect(forma(b, "pasos")).toEqual(["Amasar.", "#Armado", "Armar."]);
+    expect(ingredientes(b)[3]?.cantidad).toBe("60-70");
+  });
+
+  it("ida y vuelta conserva las secciones y el rango", () => {
+    const r = entradaDesdeBorrador(borradorDesdeReceta(CON_SECCIONES));
+    if (!r.ok) throw new Error(JSON.stringify(r.errores));
+    expect(r.entrada.ingredientes.map((i) => [i.nombre, i.seccion])).toEqual([
+      ["Harina", "Masa"], ["Manteca", "Masa"], ["Acelga", "Relleno"], ["Leche", null], ["Sal", "Masa"],
+    ]);
+    expect(r.entrada.ingredientes[3]).toMatchObject({ cantidad: 60, cantidadMax: 70 });
+    expect(r.entrada.pasos.map((p) => p.seccion)).toEqual([null, "Armado"]);
+  });
+
+  it("agregar sección: título con la clave dada y un ítem vacío debajo; el ítem nuevo es de esa sección", () => {
+    let b = { ...borradorVacio(), nombre: "X" };
+    b = reducerBorrador(b, { tipo: "agregarSeccion", lista: "ingredientes", clave: "s1" });
+    expect(b.ingredientes.map((f) => f.tipo)).toEqual(["ingrediente", "seccion", "ingrediente"]);
+    b = reducerBorrador(b, { tipo: "tituloSeccion", lista: "ingredientes", clave: "s1", titulo: "  Para el relleno " });
+    const ultimo = b.ingredientes[2]?.clave ?? "";
+    b = reducerBorrador(b, { tipo: "ingrediente", clave: ultimo, cambios: { nombre: "Acelga" } });
+    const r = entradaDesdeBorrador(b);
+    expect(r.ok && r.entrada.ingredientes).toMatchObject([{ nombre: "Acelga", seccion: "Para el relleno" }]);
+  });
+
+  it("quitar un título pasa sus ítems a la sección anterior (o los deja sin sección)", () => {
+    let b = borradorDesdeReceta(CON_SECCIONES);
+    const relleno = b.ingredientes.find((f) => esSeccion(f) && f.titulo === "Relleno")?.clave ?? "";
+    b = reducerBorrador(b, { tipo: "quitar", lista: "ingredientes", clave: relleno });
+    let r = entradaDesdeBorrador(b);
+    expect(r.ok && r.entrada.ingredientes.map((i) => i.seccion)).toEqual(["Masa", "Masa", "Masa", null, "Masa"]);
+    const armado = b.pasos.find(esSeccion)?.clave ?? "";
+    b = reducerBorrador(b, { tipo: "quitar", lista: "pasos", clave: armado });
+    r = entradaDesdeBorrador(b);
+    expect(r.ok && r.entrada.pasos.map((p) => p.seccion)).toEqual([null, null]);
+  });
+
+  it("mover un título cambia la sección de los ítems que cruza", () => {
+    let b = borradorDesdeReceta(CON_SECCIONES);
+    const relleno = b.ingredientes.find((f) => esSeccion(f) && f.titulo === "Relleno")?.clave ?? "";
+    b = reducerBorrador(b, { tipo: "mover", lista: "ingredientes", clave: relleno, delta: -1 });
+    const r = entradaDesdeBorrador(b);
+    expect(r.ok && r.entrada.ingredientes.map((i) => i.seccion).slice(0, 3)).toEqual(["Masa", "Relleno", "Relleno"]);
+  });
+
+  it("un título vacío deja sus ítems sin sección; un título sin ítems no se manda", () => {
+    let b = { ...borradorVacio(), nombre: "X" };
+    b = reducerBorrador(b, { tipo: "agregarSeccion", lista: "pasos", clave: "s1" });
+    b = reducerBorrador(b, { tipo: "texto", lista: "pasos", clave: b.pasos[2]?.clave ?? "", texto: "Hornear." });
+    b = reducerBorrador(b, { tipo: "agregarSeccion", lista: "pasos", clave: "s2" });
+    b = reducerBorrador(b, { tipo: "tituloSeccion", lista: "pasos", clave: "s2", titulo: "Sin pasos" });
+    const r = entradaDesdeBorrador(b);
+    expect(r.ok && r.entrada.pasos).toEqual([{ texto: "Hornear.", seccion: null }]);
+  });
+
+  it("límites: título de más de 100 y más de 20 secciones distintas", () => {
+    let b = { ...borradorVacio(), nombre: "X" };
+    for (let i = 0; i < 21; i++) {
+      b = reducerBorrador(b, { tipo: "agregarSeccion", lista: "ingredientes", clave: `s${String(i)}` });
+      b = reducerBorrador(b, { tipo: "tituloSeccion", lista: "ingredientes", clave: `s${String(i)}`, titulo: `S${String(i)}` });
+      const fila = b.ingredientes.at(-1)?.clave ?? "";
+      b = reducerBorrador(b, { tipo: "ingrediente", clave: fila, cambios: { nombre: "x" } });
+    }
+    b = reducerBorrador(b, { tipo: "tituloSeccion", lista: "ingredientes", clave: "s0", titulo: "ñ".repeat(101) });
+    const r = entradaDesdeBorrador(b);
+    expect(r.ok ? null : r.errores).toEqual({
+      [campoDeFila("ingredientes", "s0", "titulo")]: "muy_largo",
+      ingredientes: "demasiadas_secciones",
+    });
+    // 20 distintas: vale (100 caracteres también).
+    b = reducerBorrador(b, { tipo: "tituloSeccion", lista: "ingredientes", clave: "s0", titulo: "ñ".repeat(100) });
+    b = reducerBorrador(b, { tipo: "tituloSeccion", lista: "ingredientes", clave: "s20", titulo: "S1" });
+    expect(entradaDesdeBorrador(b).ok).toBe(true);
+  });
+
+  it("ubica los errores del 422 en el título de la sección y en el campo cantidad", () => {
+    const b = borradorDesdeReceta(CON_SECCIONES);
+    const r = entradaDesdeBorrador(b);
+    if (!r.ok) throw new Error("se esperaba ok");
+    const titulos: FilaSeccion[] = b.ingredientes.filter(esSeccion);
+    const e = erroresDelServidor(
+      [
+        { campo: "ingredientes[2].seccion", codigo: "muy_largo" },
+        { campo: "ingredientes[3].cantidadMax", codigo: "rango_invalido" },
+        { campo: "pasos", codigo: "demasiadas_secciones" },
+      ],
+      r.claves,
+    );
+    expect(e).toEqual({
+      [campoDeFila("ingredientes", titulos[1]?.clave ?? "", "titulo")]: "muy_largo",
+      [campoDeFila("ingredientes", ingredientes(b)[3]?.clave ?? "", "cantidad")]: "rango_invalido",
+      pasos: "demasiadas_secciones",
+    });
   });
 });

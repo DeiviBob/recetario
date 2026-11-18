@@ -85,44 +85,85 @@ func validarPorciones(base, elegidas int) error {
 	return nil
 }
 
-// CantidadMostrada es el texto de una cantidad para porcionesElegidas
-// (algoritmo de ARQUITECTURA §5.1, casos en testdata/compartido/escalado.json).
-// Sin cantidad → nil.
-func CantidadMostrada(cantidad *float64, unidad *string, porcionesBase, porcionesElegidas int) (*string, error) {
+// CantidadMostrada es el texto de una cantidad (o de un rango, si cantidadMax no
+// es nil) para porcionesElegidas (algoritmo de ARQUITECTURA §5.1, casos en
+// testdata/compartido/escalado.json). Sin cantidad → nil. Una cantidad sola es
+// el rango [cantidad, cantidad]: los extremos iguales se muestran una vez.
+func CantidadMostrada(cantidad, cantidadMax *float64, unidad *string, porcionesBase, porcionesElegidas int) (*string, error) {
 	if err := validarPorciones(porcionesBase, porcionesElegidas); err != nil {
 		return nil, err
 	}
 	if cantidad == nil {
 		return nil, nil //nolint:nilnil // sin cantidad no hay texto
 	}
-	v, _ := Escalar(*cantidad, porcionesBase, porcionesElegidas)
+	vMin, _ := Escalar(*cantidad, porcionesBase, porcionesElegidas)
+	vMax := vMin
+	if cantidadMax != nil {
+		vMax, _ = Escalar(*cantidadMax, porcionesBase, porcionesElegidas)
+	}
 	sinEscalar := porcionesBase == porcionesElegidas
 
 	var texto string
 	switch TipoDeUnidad(unidad) {
 	case UnidadMetrica:
-		texto = mostrarMetrica(v, claveUnidad(*unidad), sinEscalar)
+		texto = mostrarMetrica(vMin, vMax, claveUnidad(*unidad), sinEscalar)
 	case UnidadCocina, UnidadConteo:
-		texto = mostrarFraccion(v, unidad)
+		texto = mostrarFraccion(vMin, vMax, unidad)
 	default:
-		texto = mostrarOtra(v, strings.TrimSpace(*unidad), sinEscalar)
+		texto = unir(numeroOtra(vMin, sinEscalar), numeroOtra(vMax, sinEscalar), strings.TrimSpace(*unidad))
 	}
 	return &texto, nil
 }
 
-func mostrarMetrica(v float64, unidad string, sinEscalar bool) string {
+// separadorRango va entre los extremos de un rango ("60–70 ml"): guion corto, sin espacios.
+const separadorRango = "–"
+
+// unir arma "a–b unidad", o "a unidad" si los dos números quedaron iguales.
+func unir(a, b, unidad string) string {
+	numero := a
+	if a != b {
+		numero = a + separadorRango + b
+	}
+	if unidad == "" {
+		return numero
+	}
+	return numero + " " + unidad
+}
+
+func mostrarMetrica(vMin, vMax float64, unidad string, sinEscalar bool) string {
 	if sinEscalar {
-		return decimal(conMinimo(redondear(v, 2), 2)) + " " + unidad
+		return unir(decimal(conMinimo(redondear(vMin, 2), 2)), decimal(conMinimo(redondear(vMax, 2), 2)), unidad)
 	}
 	chica, grande := "g", "kg"
 	if unidad == "ml" || unidad == "l" {
 		chica, grande = "ml", "l"
 	}
 	// Se trabaja en la unidad chica y se decide la conversión después.
-	enChica := v
+	minChica, maxChica := vMin, vMax
 	if unidad == grande {
-		enChica = v * 1000
+		minChica, maxChica = vMin*1000, vMax*1000
 	}
+	maxNum, maxUnidad := redondearMetrica(maxChica, chica, grande)
+	if maxUnidad == chica {
+		minNum, _ := redondearMetrica(minChica, chica, grande)
+		return unir(decimal(minNum), decimal(maxNum), chica)
+	}
+	// La unidad la decide el máximo. Si en esa unidad el mínimo redondea a 0 o al
+	// mínimo de la precisión, cada extremo va en la suya ("4 g–4 kg", §13.40).
+	enGrande := minChica / 1000
+	precision := precisionGrande(enGrande)
+	r := redondear(enGrande, precision)
+	if r <= math.Pow(10, -float64(precision))+epsilonRedondeo {
+		minNum, minUnidad := redondearMetrica(minChica, chica, grande)
+		return decimal(minNum) + " " + minUnidad + separadorRango + decimal(maxNum) + " " + grande
+	}
+	return unir(decimal(r), decimal(maxNum), grande)
+}
+
+// redondearMetrica redondea un valor en la unidad chica (g, ml) y elige la unidad
+// en que se muestra: < 1000 queda en la chica; si no (o si al redondear llega a
+// 1000: 998 g → 1 kg), pasa a la grande.
+func redondearMetrica(enChica float64, chica, grande string) (float64, string) {
 	if enChica < 1000 {
 		var r float64
 		precision := 0
@@ -136,18 +177,44 @@ func mostrarMetrica(v float64, unidad string, sinEscalar bool) string {
 			r = math.Floor(enChica/5+0.5+epsilonRedondeo) * 5
 		}
 		if r < 1000 {
-			return decimal(conMinimo(r, precision)) + " " + chica
+			return conMinimo(r, precision), chica
 		}
-		enChica = r // 998 g → 1000 → 1 kg
+		enChica = r
 	}
 	enGrande := enChica / 1000
-	if enGrande < 10 {
-		return decimal(redondear(enGrande, 2)) + " " + grande
-	}
-	return decimal(redondear(enGrande, 1)) + " " + grande
+	return redondear(enGrande, precisionGrande(enGrande)), grande
 }
 
-func mostrarFraccion(v float64, unidad *string) string {
+// precisionGrande: en kg/l, < 10 → hasta 2 decimales; si no, hasta 1.
+func precisionGrande(v float64) int {
+	if v < 10 {
+		return 2
+	}
+	return 1
+}
+
+func mostrarFraccion(vMin, vMax float64, unidad *string) string {
+	a, _ := numeroFraccion(vMin)
+	b, valor := numeroFraccion(vMax)
+
+	clave := ""
+	if unidad != nil {
+		clave = claveUnidad(*unidad)
+	}
+	if clave == "unidad" {
+		clave = "" // "3" y no "3 unidades"
+	}
+	nombre := clave
+	// Plural según el máximo ya redondeado (ARQUITECTURA §14.4, Fase 2).
+	if clave != "" && valor > 1 && unidades[clave].plural != "" {
+		nombre = unidades[clave].plural
+	}
+	return unir(a, b, nombre)
+}
+
+// numeroFraccion redondea v a parte entera + fracción de cocina y devuelve el
+// texto y el valor redondeado.
+func numeroFraccion(v float64) (string, float64) {
 	entero := math.Floor(v)
 	resto := v - entero
 	elegida := 0
@@ -166,38 +233,24 @@ func mostrarFraccion(v float64, unidad *string) string {
 		frac = fraccionesCocina[1] // mínimo ⅛
 	}
 
-	var numero string
 	switch {
 	case entero > 0 && frac.texto != "":
-		numero = strconv.FormatFloat(entero, 'f', 0, 64) + " " + frac.texto
+		return strconv.FormatFloat(entero, 'f', 0, 64) + " " + frac.texto, entero + frac.valor
 	case entero > 0:
-		numero = strconv.FormatFloat(entero, 'f', 0, 64)
+		return strconv.FormatFloat(entero, 'f', 0, 64), entero
 	default:
-		numero = frac.texto
+		return frac.texto, frac.valor
 	}
-
-	clave := ""
-	if unidad != nil {
-		clave = claveUnidad(*unidad)
-	}
-	if clave == "" || clave == "unidad" {
-		return numero // "3" y no "3 unidades"
-	}
-	nombre := clave
-	if entero+frac.valor > 1 && unidades[clave].plural != "" {
-		nombre = unidades[clave].plural
-	}
-	return numero + " " + nombre
 }
 
-func mostrarOtra(v float64, unidad string, sinEscalar bool) string {
+func numeroOtra(v float64, sinEscalar bool) string {
 	switch {
 	case sinEscalar:
-		return decimal(conMinimo(redondear(v, 2), 2)) + " " + unidad
+		return decimal(conMinimo(redondear(v, 2), 2))
 	case v < 10:
-		return decimal(conMinimo(redondear(v, 1), 1)) + " " + unidad
+		return decimal(conMinimo(redondear(v, 1), 1))
 	default:
-		return decimal(redondear(v, 0)) + " " + unidad
+		return decimal(redondear(v, 0))
 	}
 }
 

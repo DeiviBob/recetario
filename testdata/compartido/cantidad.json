@@ -137,6 +137,144 @@
       "nombre": "máximo 1.000.000",
       "entrada": "1000001",
       "error": "cantidad_invalida"
+    },
+    {
+      "nombre": "rango con guion",
+      "entrada": "60-70",
+      "esperado": {
+        "cantidad": 60,
+        "cantidadMax": 70
+      }
+    },
+    {
+      "nombre": "rango con guion corto y espacios",
+      "entrada": "60 – 70",
+      "esperado": {
+        "cantidad": 60,
+        "cantidadMax": 70
+      }
+    },
+    {
+      "nombre": "rango con 'a'",
+      "entrada": "60 a 70",
+      "esperado": {
+        "cantidad": 60,
+        "cantidadMax": 70
+      }
+    },
+    {
+      "nombre": "rango de fracciones",
+      "entrada": "1/2-1",
+      "esperado": {
+        "cantidad": 0.5,
+        "cantidadMax": 1
+      }
+    },
+    {
+      "nombre": "rango '½ a 1'",
+      "entrada": "½ a 1",
+      "esperado": {
+        "cantidad": 0.5,
+        "cantidadMax": 1
+      }
+    },
+    {
+      "nombre": "rango con mixto unicode",
+      "entrada": "1 ½-2",
+      "esperado": {
+        "cantidad": 1.5,
+        "cantidadMax": 2
+      }
+    },
+    {
+      "nombre": "rango con mixto y 'a'",
+      "entrada": "1 1/2 a 2",
+      "esperado": {
+        "cantidad": 1.5,
+        "cantidadMax": 2
+      }
+    },
+    {
+      "nombre": "rango con coma decimal",
+      "entrada": "1,5-2,5",
+      "esperado": {
+        "cantidad": 1.5,
+        "cantidadMax": 2.5
+      }
+    },
+    {
+      "nombre": "rango con punto de miles",
+      "entrada": "1.000-1.500",
+      "esperado": {
+        "cantidad": 1000,
+        "cantidadMax": 1500
+      }
+    },
+    {
+      "nombre": "rango con raya",
+      "entrada": "60—70",
+      "esperado": {
+        "cantidad": 60,
+        "cantidadMax": 70
+      }
+    },
+    {
+      "nombre": "rango recorta espacios",
+      "entrada": "  60 - 70  ",
+      "esperado": {
+        "cantidad": 60,
+        "cantidadMax": 70
+      }
+    },
+    {
+      "nombre": "rango invertido",
+      "entrada": "70-60",
+      "error": "rango_invalido"
+    },
+    {
+      "nombre": "rango con extremos iguales",
+      "entrada": "60-60",
+      "error": "rango_invalido"
+    },
+    {
+      "nombre": "rango con mínimo 0",
+      "entrada": "0-5",
+      "error": "cantidad_invalida"
+    },
+    {
+      "nombre": "rango con máximo > 1.000.000",
+      "entrada": "1-1000001",
+      "error": "cantidad_invalida"
+    },
+    {
+      "nombre": "rango sin máximo",
+      "entrada": "60-",
+      "error": "cantidad_invalida"
+    },
+    {
+      "nombre": "rango sin mínimo",
+      "entrada": "-70",
+      "error": "cantidad_invalida"
+    },
+    {
+      "nombre": "rango 'a' sin máximo",
+      "entrada": "60 a",
+      "error": "cantidad_invalida"
+    },
+    {
+      "nombre": "'a' sin espacios no es rango",
+      "entrada": "60a70",
+      "error": "cantidad_invalida"
+    },
+    {
+      "nombre": "'A' mayúscula no es rango",
+      "entrada": "60 A 70",
+      "error": "cantidad_invalida"
+    },
+    {
+      "nombre": "tres extremos",
+      "entrada": "60-70-80",
+      "error": "cantidad_invalida"
     }
   ]
 }

@@ -27,12 +27,13 @@ function receta(cambios: Partial<Receta> = {}): Receta {
     porcionesBase: 4,
     porcionesElegidas: 4,
     ingredientes: [{
-      id: "0193f0a2-0000-7000-8000-0000000000a1", orden: 0, nombre: "Bechamel", cantidad: 500, unidad: "ml",
-      nota: `Ver [[${BECH}|la bechamel]]`, cantidadEscalada: 500, cantidadMostrada: "500 ml",
+      id: "0193f0a2-0000-7000-8000-0000000000a1", orden: 0, nombre: "Bechamel", cantidad: 500, cantidadMax: null, unidad: "ml",
+      nota: `Ver [[${BECH}|la bechamel]]`, seccion: null, cantidadEscalada: 500, cantidadMaxEscalada: null,
+      cantidadMostrada: "500 ml",
     }],
     pasos: [
-      { id: "0193f0a2-0000-7000-8000-0000000000b1", orden: 0, texto: `Calentar la [[${BECH}|bechamel]] a fuego bajo.` },
-      { id: "0193f0a2-0000-7000-8000-0000000000b2", orden: 1, texto: `Agregar el [[${OCULTA}|caldo de la abuela]].` },
+      { id: "0193f0a2-0000-7000-8000-0000000000b1", orden: 0, texto: `Calentar la [[${BECH}|bechamel]] a fuego bajo.`, seccion: null },
+      { id: "0193f0a2-0000-7000-8000-0000000000b2", orden: 1, texto: `Agregar el [[${OCULTA}|caldo de la abuela]].`, seccion: null },
     ],
     observaciones: [],
     fotos: [],

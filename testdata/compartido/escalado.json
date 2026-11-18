@@ -461,6 +461,259 @@
         "porcionesElegidas": 0
       },
       "error": "porciones_invalidas"
+    },
+    {
+      "nombre": "rango sin escalar",
+      "entrada": {
+        "cantidad": 60,
+        "cantidadMax": 70,
+        "unidad": "ml",
+        "porcionesBase": 4,
+        "porcionesElegidas": 4
+      },
+      "esperado": "60–70 ml"
+    },
+    {
+      "nombre": "rango escalado",
+      "entrada": {
+        "cantidad": 60,
+        "cantidadMax": 70,
+        "unidad": "ml",
+        "porcionesBase": 2,
+        "porcionesElegidas": 4
+      },
+      "esperado": "120–140 ml"
+    },
+    {
+      "nombre": "rango sin escalar no convierte",
+      "entrada": {
+        "cantidad": 900,
+        "cantidadMax": 1100,
+        "unidad": "g",
+        "porcionesBase": 4,
+        "porcionesElegidas": 4
+      },
+      "esperado": "900–1100 g"
+    },
+    {
+      "nombre": "rango: el máximo decide la unidad",
+      "entrada": {
+        "cantidad": 450,
+        "cantidadMax": 550,
+        "unidad": "g",
+        "porcionesBase": 2,
+        "porcionesElegidas": 4
+      },
+      "esperado": "0,9–1,1 kg"
+    },
+    {
+      "nombre": "rango: el mínimo pasa a kg",
+      "entrada": {
+        "cantidad": 400,
+        "cantidadMax": 600,
+        "unidad": "g",
+        "porcionesBase": 1,
+        "porcionesElegidas": 2
+      },
+      "esperado": "0,8–1,2 kg"
+    },
+    {
+      "nombre": "rango: el máximo redondea a 1000 → kg",
+      "entrada": {
+        "cantidad": 450,
+        "cantidadMax": 499,
+        "unidad": "g",
+        "porcionesBase": 1,
+        "porcionesElegidas": 2
+      },
+      "esperado": "0,9–1 kg"
+    },
+    {
+      "nombre": "rango en ml → l",
+      "entrada": {
+        "cantidad": 600,
+        "cantidadMax": 800,
+        "unidad": "ml",
+        "porcionesBase": 1,
+        "porcionesElegidas": 2
+      },
+      "esperado": "1,2–1,6 l"
+    },
+    {
+      "nombre": "rango en kg → g",
+      "entrada": {
+        "cantidad": 1,
+        "cantidadMax": 1.5,
+        "unidad": "kg",
+        "porcionesBase": 2,
+        "porcionesElegidas": 1
+      },
+      "esperado": "500–750 g"
+    },
+    {
+      "nombre": "rango chico en g",
+      "entrada": {
+        "cantidad": 5,
+        "cantidadMax": 8,
+        "unidad": "g",
+        "porcionesBase": 2,
+        "porcionesElegidas": 1
+      },
+      "esperado": "2,5–4 g"
+    },
+    {
+      "nombre": "rango: el mínimo no cabe en kg → cada extremo en su unidad",
+      "entrada": {
+        "cantidad": 2,
+        "cantidadMax": 2000,
+        "unidad": "g",
+        "porcionesBase": 1,
+        "porcionesElegidas": 2
+      },
+      "esperado": "4 g–4 kg"
+    },
+    {
+      "nombre": "rango sin escalar con máximo ≥ 1000 no convierte",
+      "entrada": {
+        "cantidad": 3,
+        "cantidadMax": 1500,
+        "unidad": "ml",
+        "porcionesBase": 1,
+        "porcionesElegidas": 1
+      },
+      "esperado": "3–1500 ml"
+    },
+    {
+      "nombre": "rango: extremos iguales al redondear → un valor",
+      "entrada": {
+        "cantidad": 100,
+        "cantidadMax": 101,
+        "unidad": "g",
+        "porcionesBase": 1,
+        "porcionesElegidas": 2
+      },
+      "esperado": "200 g"
+    },
+    {
+      "nombre": "rango de cocina: plural según el máximo",
+      "entrada": {
+        "cantidad": 0.5,
+        "cantidadMax": 1,
+        "unidad": "taza",
+        "porcionesBase": 4,
+        "porcionesElegidas": 4
+      },
+      "esperado": "½–1 taza"
+    },
+    {
+      "nombre": "rango de cocina en plural",
+      "entrada": {
+        "cantidad": 1,
+        "cantidadMax": 2,
+        "unidad": "taza",
+        "porcionesBase": 4,
+        "porcionesElegidas": 4
+      },
+      "esperado": "1–2 tazas"
+    },
+    {
+      "nombre": "rango de cocina escalado",
+      "entrada": {
+        "cantidad": 0.5,
+        "cantidadMax": 1,
+        "unidad": "taza",
+        "porcionesBase": 1,
+        "porcionesElegidas": 2
+      },
+      "esperado": "1–2 tazas"
+    },
+    {
+      "nombre": "rango de cocina con mixto",
+      "entrada": {
+        "cantidad": 0.5,
+        "cantidadMax": 1,
+        "unidad": "cucharada",
+        "porcionesBase": 2,
+        "porcionesElegidas": 3
+      },
+      "esperado": "¾–1 ½ cucharadas"
+    },
+    {
+      "nombre": "rango de cocina iguales al redondear",
+      "entrada": {
+        "cantidad": 1,
+        "cantidadMax": 1.05,
+        "unidad": "taza",
+        "porcionesBase": 4,
+        "porcionesElegidas": 4
+      },
+      "esperado": "1 taza"
+    },
+    {
+      "nombre": "rango sin unidad",
+      "entrada": {
+        "cantidad": 2,
+        "cantidadMax": 3,
+        "unidad": null,
+        "porcionesBase": 2,
+        "porcionesElegidas": 4
+      },
+      "esperado": "4–6"
+    },
+    {
+      "nombre": "rango de 'unidad'",
+      "entrada": {
+        "cantidad": 2,
+        "cantidadMax": 3,
+        "unidad": "unidad",
+        "porcionesBase": 1,
+        "porcionesElegidas": 1
+      },
+      "esperado": "2–3"
+    },
+    {
+      "nombre": "rango de conteo en plural",
+      "entrada": {
+        "cantidad": 1,
+        "cantidadMax": 2,
+        "unidad": "diente",
+        "porcionesBase": 1,
+        "porcionesElegidas": 1
+      },
+      "esperado": "1–2 dientes"
+    },
+    {
+      "nombre": "rango de 'otra' sin escalar",
+      "entrada": {
+        "cantidad": 1.5,
+        "cantidadMax": 2,
+        "unidad": "vasos",
+        "porcionesBase": 1,
+        "porcionesElegidas": 1
+      },
+      "esperado": "1,5–2 vasos"
+    },
+    {
+      "nombre": "rango de 'otra' escalado",
+      "entrada": {
+        "cantidad": 2,
+        "cantidadMax": 3,
+        "unidad": "manojo",
+        "porcionesBase": 1,
+        "porcionesElegidas": 2
+      },
+      "esperado": "4–6 manojo"
+    },
+    {
+      "nombre": "rango con porciones inválidas",
+      "entrada": {
+        "cantidad": 60,
+        "cantidadMax": 70,
+        "unidad": "ml",
+        "porcionesBase": 4,
+        "porcionesElegidas": 0
+      },
+      "error": "porciones_invalidas"
     }
   ]
 }

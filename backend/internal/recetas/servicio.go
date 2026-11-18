@@ -34,8 +34,9 @@ var ErrLimiteInvalido = nuevoError("limite_invalido")
 // IngredienteEscalado es un ingrediente con su cantidad para las porciones pedidas.
 type IngredienteEscalado struct {
 	Ingrediente
-	CantidadEscalada *float64
-	CantidadMostrada *string
+	CantidadEscalada    *float64
+	CantidadMaxEscalada *float64
+	CantidadMostrada    *string
 }
 
 // Detalle es lo que se devuelve al leer una receta: el agregado más datos
@@ -406,7 +407,7 @@ func viewerDe(usuario uuid.UUID, autenticado bool) uuid.UUID {
 func (s *Servicio) detalle(ctx context.Context, r Receta, elegidas int, viewer uuid.UUID) (Detalle, error) {
 	escalados := make([]IngredienteEscalado, len(r.Ingredientes))
 	for i, ing := range r.Ingredientes {
-		texto, err := CantidadMostrada(ing.Cantidad, ing.Unidad, r.PorcionesBase, elegidas)
+		texto, err := CantidadMostrada(ing.Cantidad, ing.CantidadMax, ing.Unidad, r.PorcionesBase, elegidas)
 		if err != nil {
 			return Detalle{}, &ErrorValidacion{Campos: []CampoInvalido{{Campo: "porciones", Err: err}}}
 		}
@@ -414,6 +415,10 @@ func (s *Servicio) detalle(ctx context.Context, r Receta, elegidas int, viewer u
 		if ing.Cantidad != nil {
 			v, _ := Escalar(*ing.Cantidad, r.PorcionesBase, elegidas)
 			e.CantidadEscalada = &v
+		}
+		if ing.CantidadMax != nil {
+			v, _ := Escalar(*ing.CantidadMax, r.PorcionesBase, elegidas)
+			e.CantidadMaxEscalada = &v
 		}
 		escalados[i] = e
 	}

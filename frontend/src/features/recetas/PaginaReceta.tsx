@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
 
 import type { Receta } from "../../api/cliente";
 import { cantidadMostrada } from "../../shared/reglas/escalado";
+import { agruparPorSeccion } from "../../shared/reglas/secciones";
 import { claseBotonSecundario } from "../../shared/ui/estilos";
 import { ListaTags } from "../../shared/ui/Tag";
 import { useYo } from "../auth/useYo";
@@ -115,10 +116,14 @@ function Detalle({ receta, esMia }: { receta: Receta; esMia: boolean }) {
         {receta.ingredientes.length === 0 ? (
           <p className="text-stone-600">Sin ingredientes.</p>
         ) : (
+          agruparPorSeccion(receta.ingredientes).map((grupo) => (
+            <Fragment key={grupo.inicio}>
+              {grupo.seccion !== null && <h3 className="pt-2 text-lg font-semibold">{grupo.seccion}</h3>}
           <ul className="space-y-1">
-            {receta.ingredientes.map((ing) => {
+            {grupo.items.map((ing) => {
               const r = cantidadMostrada({
                 cantidad: ing.cantidad,
+                cantidadMax: ing.cantidadMax,
                 unidad: ing.unidad,
                 porcionesBase: receta.porcionesBase,
                 porcionesElegidas: elegidas,
@@ -138,6 +143,8 @@ function Detalle({ receta, esMia }: { receta: Receta; esMia: boolean }) {
               );
             })}
           </ul>
+            </Fragment>
+          ))
         )}
       </section>
 
@@ -148,13 +155,19 @@ function Detalle({ receta, esMia }: { receta: Receta; esMia: boolean }) {
         {receta.pasos.length === 0 ? (
           <p className="text-stone-600">Sin pasos.</p>
         ) : (
-          <ol className="list-decimal space-y-2 pl-6">
-            {receta.pasos.map((p) => (
-              <li key={p.id} className="whitespace-pre-line">
-                <TextoConReferencias texto={p.texto} resueltas={resueltas} />
-              </li>
-            ))}
-          </ol>
+          // Numeración de corrido en toda la receta: cada grupo sigue donde terminó el anterior.
+          agruparPorSeccion(receta.pasos).map((grupo) => (
+            <Fragment key={grupo.inicio}>
+              {grupo.seccion !== null && <h3 className="pt-2 text-lg font-semibold">{grupo.seccion}</h3>}
+              <ol className="list-decimal space-y-2 pl-6" start={grupo.inicio === 0 ? undefined : grupo.inicio + 1}>
+                {grupo.items.map((p) => (
+                  <li key={p.id} className="whitespace-pre-line">
+                    <TextoConReferencias texto={p.texto} resueltas={resueltas} />
+                  </li>
+                ))}
+              </ol>
+            </Fragment>
+          ))
         )}
       </section>
 

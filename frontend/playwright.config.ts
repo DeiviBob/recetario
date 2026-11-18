@@ -31,10 +31,10 @@ export default defineConfig({
   },
   projects: [
     { name: "chromium", use: { ...devices["Desktop Chrome"] } },
-    // Celular de 375 px (Fase 9): accesibilidad y punta a punta también en ese ancho.
+    // Celular de 375 px (Fase 9): accesibilidad, punta a punta y secciones (Fase 10) también en ese ancho.
     {
       name: "movil",
-      testMatch: /(a11y|punta-a-punta)\.spec\.ts$/,
+      testMatch: /(a11y|punta-a-punta|secciones)\.spec\.ts$/,
       use: { ...devices["Desktop Chrome"], viewport: { width: 375, height: 812 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 },
     },
   ],

@@ -126,8 +126,8 @@ export interface paths {
          * Lee una receta (opcionalmente escalada a N porciones)
          * @description Pública si la receta es pública; si es privada solo la ve su dueño. Si
          *     quien pide no la puede ver (o no existe, o está borrada) → `404`.
-         *     `cantidad` es siempre la guardada; `cantidadEscalada` y `cantidadMostrada`
-         *     corresponden a `porcionesElegidas`.
+         *     `cantidad` y `cantidadMax` son siempre las guardadas; `cantidadEscalada`,
+         *     `cantidadMaxEscalada` y `cantidadMostrada` corresponden a `porcionesElegidas`.
          */
         get: operations["obtenerReceta"];
         /**
@@ -737,19 +737,37 @@ export interface components {
             nombre: string;
             /**
              * Format: double
-             * @description La guardada (> 0), o `null` ("c/n", "a gusto"). No cambia al escalar.
+             * @description La guardada (> 0), o `null` ("c/n", "a gusto"). En un rango es el mínimo. No cambia al escalar.
              */
             cantidad: number | null;
+            /**
+             * Format: double
+             * @description Máximo de un rango ("60–70 ml"), el guardado; `null` si no es rango.
+             */
+            cantidadMax: number | null;
             /** @description Código de la lista (g, kg, ml, l, taza, cucharada, cucharadita, pizca, unidad, diente, hoja, rama, rodaja, lata, paquete, sobre, atado, puñado) u "otra" en texto libre. */
             unidad: string | null;
             nota: string | null;
+            /**
+             * @description Título de la sección ("Para el relleno"), o `null`. Los ingredientes seguidos
+             *     con la misma `seccion` forman un grupo; el mismo título en dos tramos
+             *     separados son dos grupos.
+             */
+            seccion: string | null;
             /**
              * Format: double
              * @description cantidad × porcionesElegidas / porcionesBase, sin redondear.
              */
             cantidadEscalada: number | null;
             /**
-             * @description Texto listo para mostrar para porcionesElegidas (ej. `"1 ½ tazas"`).
+             * Format: double
+             * @description cantidadMax × porcionesElegidas / porcionesBase, sin redondear.
+             */
+            cantidadMaxEscalada: number | null;
+            /**
+             * @description Texto listo para mostrar para porcionesElegidas (ej. `"1 ½ tazas"`). Un rango
+             *     va con guion corto (`"60–70 ml"`, `"½–1 taza"`); si los dos extremos
+             *     redondean igual, un solo valor.
              * @example 250 ml
              */
             cantidadMostrada: string | null;
@@ -759,6 +777,8 @@ export interface components {
             id: string;
             orden: number;
             texto: string;
+            /** @description Título de la sección, o `null`. Igual que en ingredientes (independiente de ellas). */
+            seccion: string | null;
         };
         Observacion: {
             /** Format: uuid */
@@ -831,19 +851,30 @@ export interface components {
             nombre: string;
             /**
              * Format: double
-             * @description > 0 y ≤ 1.000.000, o null. El front parsea ½, 1/2, 1,5 (R2).
+             * @description > 0 y ≤ 1.000.000, o null. El front parsea ½, 1/2, 1,5 y rangos 60-70 (R2). En un rango, el mínimo.
              */
             cantidad?: number | null;
+            /**
+             * Format: double
+             * @description Máximo de un rango: `cantidad < cantidadMax ≤ 1.000.000`. Sin `cantidad` o
+             *     `≤ cantidad` → `rango_invalido`; fuera de R2 → `cantidad_invalida` (campo
+             *     `ingredientes[i].cantidadMax`).
+             */
+            cantidadMax?: number | null;
             /** @description Hasta 30 caracteres. Vacía = sin unidad. */
             unidad?: string | null;
             /** @description Hasta 1000 caracteres. */
             nota?: string | null;
+            /** @description Título de la sección. Se recorta; vacía = `null`; hasta 100 caracteres (`muy_largo`). */
+            seccion?: string | null;
         };
         PasoEntrada: {
             /** Format: uuid */
             id?: string;
             /** @description 1 a 5000 caracteres. */
             texto: string;
+            /** @description Título de la sección. Se recorta; vacía = `null`; hasta 100 caracteres (`muy_largo`). */
+            seccion?: string | null;
         };
         ObservacionEntrada: {
             /** Format: uuid */
@@ -867,9 +898,16 @@ export interface components {
             nombre: string;
             /** @description 1 a 1000. */
             porcionesBase: number;
-            /** @description Hasta 100. El orden del array es el orden de la receta. */
+            /**
+             * @description Hasta 100. El orden del array es el orden de la receta. Los seguidos con la
+             *     misma `seccion` forman un grupo. Hasta 20 títulos distintos →
+             *     `demasiadas_secciones` (campo `ingredientes`).
+             */
             ingredientes: components["schemas"]["IngredienteEntrada"][];
-            /** @description Hasta 100. */
+            /**
+             * @description Hasta 100. Secciones como en ingredientes (independientes): hasta 20 títulos
+             *     distintos → `demasiadas_secciones` (campo `pasos`). La numeración es de corrido.
+             */
             pasos: components["schemas"]["PasoEntrada"][];
             /** @description Hasta 50. */
             observaciones: components["schemas"]["ObservacionEntrada"][];
@@ -1147,8 +1185,9 @@ export interface components {
          *     `contrasena_corta`, `contrasena_larga` (campo `contrasena`).
          *     Códigos de recetas (campo con ruta, ej. `ingredientes[2].cantidad`):
          *     `nombre_vacio`, `texto_vacio`, `muy_largo`, `demasiados_elementos`,
-         *     `porciones_invalidas`, `cantidad_invalida`, `id_repetido`, `foto_invalida`
-         *     (campo `fotos[i].mediaId`),
+         *     `porciones_invalidas`, `cantidad_invalida`, `rango_invalido` (campo
+         *     `ingredientes[i].cantidadMax`), `demasiadas_secciones` (campos `ingredientes`,
+         *     `pasos`), `id_repetido`, `foto_invalida` (campo `fotos[i].mediaId`),
          *     `tag_muy_largo`, `demasiados_tags` (campo `tags`), `visibilidad_invalida`,
          *     `limite_invalido`, `referencia_invalida` y `referencia_propia` (campo del texto,
          *     ej. `pasos[1].texto`, con `ref`), `demasiadas_referencias` (campo `referencias`),

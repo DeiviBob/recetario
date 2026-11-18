@@ -7,6 +7,7 @@ import { tipoDeUnidad } from "./unidades";
 
 interface EntradaEscalado {
   cantidad: number | null;
+  cantidadMax?: number | null;
   unidad: string | null;
   porcionesBase: number;
   porcionesElegidas: number;

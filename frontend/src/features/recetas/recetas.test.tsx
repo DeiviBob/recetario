@@ -15,7 +15,8 @@ const ID = "0193f0a2-7c1e-7b3a-9d2f-1a2b3c4d5e6f";
 
 function ejemplo(cambios: Partial<Receta> = {}): Receta {
   const ing = (id: string, orden: number, nombre: string, cantidad: number | null, unidad: string | null, nota: string | null) => ({
-    id, orden, nombre, cantidad, unidad, nota, cantidadEscalada: cantidad,
+    id, orden, nombre, cantidad, cantidadMax: null, unidad, nota, seccion: null, cantidadEscalada: cantidad,
+    cantidadMaxEscalada: null,
     cantidadMostrada: cantidad === null ? null : `${String(cantidad)} ${unidad ?? ""}`.trim(),
   });
   return {
@@ -33,8 +34,8 @@ function ejemplo(cambios: Partial<Receta> = {}): Receta {
       ing("0193f0a2-0000-7000-8000-0000000000a3", 2, "Sal y pimienta", null, null, "a gusto"),
     ],
     pasos: [
-      { id: "0193f0a2-0000-7000-8000-0000000000b1", orden: 0, texto: "Calentar la [[a1b2c3|bechamel]] a fuego bajo." },
-      { id: "0193f0a2-0000-7000-8000-0000000000b2", orden: 1, texto: "Agregar la crema y mezclar 2 minutos." },
+      { id: "0193f0a2-0000-7000-8000-0000000000b1", orden: 0, texto: "Calentar la [[a1b2c3|bechamel]] a fuego bajo.", seccion: null },
+      { id: "0193f0a2-0000-7000-8000-0000000000b2", orden: 1, texto: "Agregar la crema y mezclar 2 minutos.", seccion: null },
     ],
     observaciones: [{ id: "0193f0a2-0000-7000-8000-0000000000c1", texto: "Va muy bien con pastas rellenas." }],
     fotos: [],
@@ -222,10 +223,10 @@ describe("editor: nueva receta", () => {
       nombre: "Salsa crema",
       porcionesBase: 4,
       ingredientes: [
-        { nombre: "Harina", cantidad: 0.5, unidad: "taza", nota: null },
-        { nombre: "Hojas", cantidad: 1.5, unidad: "manojo", nota: null },
+        { nombre: "Harina", cantidad: 0.5, cantidadMax: null, unidad: "taza", nota: null, seccion: null },
+        { nombre: "Hojas", cantidad: 1.5, cantidadMax: null, unidad: "manojo", nota: null, seccion: null },
       ],
-      pasos: [{ texto: "Mezclar." }],
+      pasos: [{ texto: "Mezclar.", seccion: null }],
       observaciones: [],
       fotos: [],
       tags: ["cocina-paraguaya"],

@@ -3,7 +3,10 @@
 
 export const CANTIDAD_MAX = 1_000_000;
 
-export type ResultadoCantidad = { ok: true; cantidad: number | null } | { ok: false; error: "cantidad_invalida" };
+/** Sin cantidad: las dos `null`. Rango: `cantidad` es el mínimo y `cantidadMax` el máximo. */
+export type ResultadoCantidad =
+  | { ok: true; cantidad: number | null; cantidadMax: number | null }
+  | { ok: false; error: "cantidad_invalida" | "rango_invalido" };
 
 export const FRACCIONES_UNICODE: Readonly<Record<string, number>> = {
   "½": 1 / 2,
@@ -19,8 +22,12 @@ const PATRON_MILES = /^(\d+)((?:\.\d{3})+)(?:,(\d+))?$/u;
 const PATRON_DECIMAL = /^(\d+)(?:[.,](\d+))?$/u;
 const PATRON_FRACCION = /^(?:(\d+)[\t\n\f\r ]+)?(\d+)\/(\d+)$/u;
 const PATRON_UNICODE = /^(?:(\d+)[\t\n\f\r ]*)?([½⅓⅔¼¾⅛])$/u;
+// Rango: "60-70", "60 – 70", "60—70" o "60 a 70" (la "a" con espacios). Se parte en el primer separador.
+const PATRON_RANGO_GUION = /^(.+?)[\t\n\f\r ]*[-–—][\t\n\f\r ]*(.+)$/u;
+const PATRON_RANGO_A = /^(.+?)[\t\n\f\r ]+a[\t\n\f\r ]+(.+)$/u;
 
 const INVALIDA = { ok: false, error: "cantidad_invalida" } as const;
+const RANGO_INVALIDO = { ok: false, error: "rango_invalido" } as const;
 
 /** R2: > 0, ≤ CANTIDAD_MAX y finito. */
 export function cantidadValida(v: number): boolean {
@@ -50,11 +57,37 @@ function numeroDe(s: string): number | null {
   return null;
 }
 
-/** Convierte lo que escribe el usuario. Vacío → sin cantidad (`null`). */
+/** `strings.TrimSpace` de Go con la clase de espacios de los patrones. */
+const recortar = (s: string) => s.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/gu, "");
+
+function cantidadDe(s: string): number | null {
+  const v = numeroDe(s);
+  return v !== null && cantidadValida(v) ? v : null;
+}
+
+/** Máximo de un rango: con cantidad, `cantidad < cantidadMax ≤ CANTIDAD_MAX`. Igual que `ValidarRango` de Go. */
+export function validarRango(
+  cantidad: number | null,
+  cantidadMax: number | null,
+): "cantidad_invalida" | "rango_invalido" | null {
+  if (cantidadMax === null) return null;
+  if (!cantidadValida(cantidadMax)) return "cantidad_invalida";
+  if (cantidad === null || cantidadMax <= cantidad) return "rango_invalido";
+  return null;
+}
+
+/** Convierte lo que escribe el usuario. Vacío → sin cantidad (`null`); "60-70" → rango. */
 export function parsearCantidad(entrada: string): ResultadoCantidad {
   const s = entrada.trim();
-  if (s === "") return { ok: true, cantidad: null };
-  const v = numeroDe(s);
-  if (v === null || !cantidadValida(v)) return INVALIDA;
-  return { ok: true, cantidad: v };
+  if (s === "") return { ok: true, cantidad: null, cantidadMax: null };
+  const rango = PATRON_RANGO_GUION.exec(s) ?? PATRON_RANGO_A.exec(s);
+  if (rango?.[1] === undefined || rango[2] === undefined) {
+    const v = cantidadDe(s);
+    return v === null ? INVALIDA : { ok: true, cantidad: v, cantidadMax: null };
+  }
+  const minimo = cantidadDe(recortar(rango[1]));
+  const maximo = cantidadDe(recortar(rango[2]));
+  if (minimo === null || maximo === null) return INVALIDA;
+  if (validarRango(minimo, maximo) !== null) return RANGO_INVALIDO;
+  return { ok: true, cantidad: minimo, cantidadMax: maximo };
 }

@@ -26,21 +26,28 @@ const (
 // Valida dice si es uno de los valores conocidos.
 func (v Visibilidad) Valida() bool { return v == Privada || v == Publica }
 
-// Ingrediente de una receta. Cantidad nil = "c/n", "a gusto" (R2).
+// Ingrediente de una receta. Cantidad nil = "c/n", "a gusto" (R2). CantidadMax
+// no nil = rango (Cantidad es el mínimo, §5.1). Seccion es el título del grupo
+// ("Para el relleno"): los ítems seguidos con la misma sección forman un grupo.
+// Los campos nuevos son omitempty: el JSONB de las recetas sin secciones ni
+// rangos queda como antes de la Fase 10.
 type Ingrediente struct {
-	ID       uuid.UUID `json:"id"`
-	Orden    int       `json:"orden"`
-	Nombre   string    `json:"nombre"`
-	Cantidad *float64  `json:"cantidad"`
-	Unidad   *string   `json:"unidad"`
-	Nota     *string   `json:"nota"`
+	ID          uuid.UUID `json:"id"`
+	Orden       int       `json:"orden"`
+	Nombre      string    `json:"nombre"`
+	Cantidad    *float64  `json:"cantidad"`
+	CantidadMax *float64  `json:"cantidadMax,omitempty"`
+	Unidad      *string   `json:"unidad"`
+	Nota        *string   `json:"nota"`
+	Seccion     *string   `json:"seccion,omitempty"`
 }
 
-// Paso de una receta.
+// Paso de una receta. Seccion es como la de Ingrediente (independiente de ella).
 type Paso struct {
-	ID    uuid.UUID `json:"id"`
-	Orden int       `json:"orden"`
-	Texto string    `json:"texto"`
+	ID      uuid.UUID `json:"id"`
+	Orden   int       `json:"orden"`
+	Texto   string    `json:"texto"`
+	Seccion *string   `json:"seccion,omitempty"`
 }
 
 // Observacion es una nota que no es un paso.
@@ -107,6 +114,10 @@ const (
 	FotosMax = 10
 	// FotoDescripcionMax es el largo máximo de la descripción de una foto.
 	FotoDescripcionMax = 500
+	// SeccionLargoMax es el largo máximo del título de una sección (Fase 10).
+	SeccionLargoMax = 100
+	// SeccionesMax es el máximo de títulos distintos por lista (ingredientes o pasos).
+	SeccionesMax = 20
 )
 
 // errorDeDominio es un error con un código estable que viaja a la API tal cual.
@@ -131,6 +142,8 @@ var (
 	ErrVisibilidadInvalida = nuevoError("visibilidad_invalida")
 	ErrCursorInvalido      = nuevoError("cursor_invalido")
 	ErrDemasiadasRecetas   = nuevoError("demasiadas_recetas")
+	ErrRangoInvalido       = nuevoError("rango_invalido")
+	ErrDemasiadasSecciones = nuevoError("demasiadas_secciones")
 
 	ErrNoEncontrada     = nuevoError("no_encontrado")
 	ErrSinPermiso       = nuevoError("sin_permiso")
@@ -220,6 +233,7 @@ func PrepararContenido(c Contenido, nuevoID GeneradorID) (Contenido, error) {
 		v.agregar("ingredientes", ErrDemasiadosElementos)
 	}
 	out.Ingredientes = make([]Ingrediente, 0, len(c.Ingredientes))
+	secciones := contadorSecciones{}
 	for i, ing := range c.Ingredientes {
 		campo := fmt.Sprintf("ingredientes[%d]", i)
 		id, err := asignarID(campo+".id", ing.ID)
@@ -227,13 +241,19 @@ func PrepararContenido(c Contenido, nuevoID GeneradorID) (Contenido, error) {
 			return Contenido{}, err
 		}
 		nuevo := Ingrediente{ID: id, Orden: i, Nombre: limpiar(ing.Nombre), Cantidad: ing.Cantidad,
-			Unidad: opcional(ing.Unidad), Nota: opcional(ing.Nota)}
+			CantidadMax: ing.CantidadMax, Unidad: opcional(ing.Unidad), Nota: opcional(ing.Nota),
+			Seccion: opcional(ing.Seccion)}
 		validarTexto(&v, campo+".nombre", nuevo.Nombre, IngredienteNombreMax, ErrNombreVacio)
 		if nuevo.Cantidad != nil {
 			if err := ValidarCantidad(*nuevo.Cantidad); err != nil {
 				v.agregar(campo+".cantidad", err)
+			} else if err := ValidarRango(nuevo.Cantidad, nuevo.CantidadMax); err != nil {
+				v.agregar(campo+".cantidadMax", err)
 			}
+		} else if nuevo.CantidadMax != nil {
+			v.agregar(campo+".cantidadMax", ErrRangoInvalido)
 		}
+		secciones.agregar(&v, campo, nuevo.Seccion)
 		if nuevo.Unidad != nil && utf8.RuneCountInString(*nuevo.Unidad) > UnidadLargoMax {
 			v.agregar(campo+".unidad", ErrMuyLargo)
 		}
@@ -242,21 +262,25 @@ func PrepararContenido(c Contenido, nuevoID GeneradorID) (Contenido, error) {
 		}
 		out.Ingredientes = append(out.Ingredientes, nuevo)
 	}
+	secciones.validar(&v, "ingredientes")
 
 	if len(c.Pasos) > PasosMax {
 		v.agregar("pasos", ErrDemasiadosElementos)
 	}
 	out.Pasos = make([]Paso, 0, len(c.Pasos))
+	secciones = contadorSecciones{}
 	for i, p := range c.Pasos {
 		campo := fmt.Sprintf("pasos[%d]", i)
 		id, err := asignarID(campo+".id", p.ID)
 		if err != nil {
 			return Contenido{}, err
 		}
-		nuevo := Paso{ID: id, Orden: i, Texto: limpiar(p.Texto)}
+		nuevo := Paso{ID: id, Orden: i, Texto: limpiar(p.Texto), Seccion: opcional(p.Seccion)}
 		validarTexto(&v, campo+".texto", nuevo.Texto, PasoLargoMax, ErrTextoVacio)
+		secciones.agregar(&v, campo, nuevo.Seccion)
 		out.Pasos = append(out.Pasos, nuevo)
 	}
+	secciones.validar(&v, "pasos")
 
 	if len(c.Observaciones) > ObservacionesMax {
 		v.agregar("observaciones", ErrDemasiadosElementos)
@@ -310,6 +334,27 @@ func PrepararContenido(c Contenido, nuevoID GeneradorID) (Contenido, error) {
 		return Contenido{}, &v
 	}
 	return out, nil
+}
+
+// contadorSecciones valida el largo de cada título y cuenta los distintos de una
+// lista (mismo texto exacto después de limpiar: un título repetido en dos tramos
+// cuenta una vez; "Masa" y "masa" son dos).
+type contadorSecciones map[string]bool
+
+func (cs contadorSecciones) agregar(v *ErrorValidacion, campo string, seccion *string) {
+	if seccion == nil {
+		return
+	}
+	if utf8.RuneCountInString(*seccion) > SeccionLargoMax {
+		v.agregar(campo+".seccion", ErrMuyLargo)
+	}
+	cs[*seccion] = true
+}
+
+func (cs contadorSecciones) validar(v *ErrorValidacion, lista string) {
+	if len(cs) > SeccionesMax {
+		v.agregar(lista, ErrDemasiadasSecciones)
+	}
 }
 
 // limpiar pasa a NFC y recorta espacios.

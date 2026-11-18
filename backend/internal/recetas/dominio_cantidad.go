@@ -24,7 +24,18 @@ var (
 	patronFraccion = regexp.MustCompile(`^(?:(\d+)\s+)?(\d+)/(\d+)$`)
 	// "½", "1½", "1 ½".
 	patronUnicode = regexp.MustCompile(`^(?:(\d+)\s*)?([½⅓⅔¼¾⅛])$`)
+	// Rango: "60-70", "60 – 70", "60—70" o "60 a 70" (la "a" con espacios). Se parte
+	// en el primer separador; cada lado tiene que ser una cantidad.
+	patronRangoGuion = regexp.MustCompile(`^(.+?)\s*[-–—]\s*(.+)$`)
+	patronRangoA     = regexp.MustCompile(`^(.+?)\s+a\s+(.+)$`)
 )
+
+// CantidadCargada es lo que se obtiene del campo cantidad: una cantidad sola
+// (Max nil), un rango, o nada (las dos nil, "c/n").
+type CantidadCargada struct {
+	Cantidad *float64
+	Max      *float64
+}
 
 // ValidarCantidad aplica R2 a un número ya parseado: > 0, ≤ CantidadMax y finito.
 func ValidarCantidad(v float64) error {
@@ -34,22 +45,65 @@ func ValidarCantidad(v float64) error {
 	return nil
 }
 
+// ValidarRango aplica las reglas del máximo de un rango (ARQUITECTURA §5.1):
+// sin máximo no hay nada que validar; con máximo tiene que haber cantidad y
+// cumplirse cantidad < cantidadMax ≤ CantidadMax. Supone la cantidad ya validada.
+func ValidarRango(cantidad, cantidadMax *float64) error {
+	if cantidadMax == nil {
+		return nil
+	}
+	if err := ValidarCantidad(*cantidadMax); err != nil {
+		return err
+	}
+	if cantidad == nil || *cantidadMax <= *cantidad {
+		return ErrRangoInvalido
+	}
+	return nil
+}
+
 // ParsearCantidad convierte lo que escribe el usuario en el campo cantidad
-// (ARQUITECTURA §5.1, casos en testdata/compartido/cantidad.json). Vacío → nil
-// (sin cantidad). Cualquier texto que no sea un número válido → ErrCantidadInvalida.
-func ParsearCantidad(entrada string) (*float64, error) {
+// (ARQUITECTURA §5.1, casos en testdata/compartido/cantidad.json). Vacío → sin
+// cantidad. "60-70" → rango. Un texto que no es un número (o un rango de
+// números) válido → ErrCantidadInvalida; un rango con el máximo ≤ el mínimo → ErrRangoInvalido.
+func ParsearCantidad(entrada string) (CantidadCargada, error) {
 	s := strings.TrimSpace(entrada)
 	if s == "" {
-		return nil, nil //nolint:nilnil // nil sin error = "sin cantidad" (c/n, a gusto)
+		return CantidadCargada{}, nil
 	}
+	m := patronRangoGuion.FindStringSubmatch(s)
+	if m == nil {
+		m = patronRangoA.FindStringSubmatch(s)
+	}
+	if m == nil {
+		v, err := cantidadDe(s)
+		if err != nil {
+			return CantidadCargada{}, err
+		}
+		return CantidadCargada{Cantidad: &v}, nil
+	}
+	minimo, err := cantidadDe(strings.TrimSpace(m[1]))
+	if err != nil {
+		return CantidadCargada{}, err
+	}
+	maximo, err := cantidadDe(strings.TrimSpace(m[2]))
+	if err != nil {
+		return CantidadCargada{}, err
+	}
+	if err := ValidarRango(&minimo, &maximo); err != nil {
+		return CantidadCargada{}, err
+	}
+	return CantidadCargada{Cantidad: &minimo, Max: &maximo}, nil
+}
+
+func cantidadDe(s string) (float64, error) {
 	v, ok := numeroDe(s)
 	if !ok {
-		return nil, ErrCantidadInvalida
+		return 0, ErrCantidadInvalida
 	}
 	if err := ValidarCantidad(v); err != nil {
-		return nil, err
+		return 0, err
 	}
-	return &v, nil
+	return v, nil
 }
 
 func numeroDe(s string) (float64, bool) {

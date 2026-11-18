@@ -92,8 +92,8 @@ recetas (
   basada_en_usuario_id  uuid NULL,
   nombre                text NOT NULL,
   porciones_base        int  NOT NULL CHECK (porciones_base >= 1),
-  ingredientes          jsonb NOT NULL,      -- [{id, orden, nombre, cantidad, unidad, nota}]
-  pasos                 jsonb NOT NULL,      -- [{id, orden, texto}]
+  ingredientes          jsonb NOT NULL,      -- [{id, orden, nombre, cantidad, cantidadMax?, unidad, nota, seccion?}]
+  pasos                 jsonb NOT NULL,      -- [{id, orden, texto, seccion?}]   (? = solo si tiene valor, Fase 10)
   observaciones         jsonb NOT NULL,      -- [{id, texto}]
   fotos                 jsonb NOT NULL,      -- [{id, orden, mediaId, descripcion}]  máx 10
   tags                  text[] NOT NULL,     -- normalizados §3 del spec (con tildes)
@@ -265,7 +265,10 @@ evita joins y escrituras de N filas por guardado. Lo que se necesita buscar
    editar → solo dueño (R12).
 2. Normalizar: tags (§3 del spec), cantidades (`"½"`, `"1/2"`, `"1,5"` → número;
    lo hace el front, el back valida R2), recortar espacios, reasignar `orden` 0..n-1.
-3. Validar R1, R2, R5, R9 (máx 10 fotos), R10 (máx 20 tags, 30 caracteres).
+3. Validar R1, R2, R5, R9 (máx 10 fotos), R10 (máx 20 tags, 30 caracteres). Rango
+   (`cantidadMax`, §5.1) y secciones (Fase 10): `seccion` se recorta (vacía → `null`), hasta
+   100 caracteres (`muy_largo` en `ingredientes[i].seccion`), hasta 20 títulos distintos por
+   lista (`demasiadas_secciones` en `ingredientes` / `pasos`, §13.39).
 4. Parsear referencias `[[id|texto]]` en notas, pasos y observaciones (hasta 50
    recetas distintas → `demasiadas_referencias`). Cada id **nuevo** (que no estaba
    en el guardado anterior) debe ser una receta visible para el autor (propia o
@@ -329,6 +332,13 @@ listo, ej. `"1 ½ tazas"`). Ver §13.11. El front usa la misma función
   En cualquier otro caso el punto es decimal (`1.5`, `0.250`).
 - Vacío → sin cantidad (`null`). Mayor que 0 y como máximo 1.000.000. Cualquier
   otro texto → `cantidad_invalida` (R2). Se guarda como número con precisión completa.
+- **Rango** (Fase 10): `60-70`, `60 – 70`, `60—70` (guion, guion corto o raya, con o sin
+  espacios) o `60 a 70` (la `a` en minúscula y con espacios). Se parte en el primer separador
+  y cada extremo es una cantidad como las de arriba (`1/2-1`, `½ a 1`, `1 ½-2`). Se guarda como
+  `cantidad` (mínimo) y `cantidadMax`, con `0 < cantidad < cantidadMax ≤ 1.000.000`: un extremo
+  inválido → `cantidad_invalida`; el máximo `≤` el mínimo (`70-60`, `60-60`) → `rango_invalido`.
+  En la API, `cantidadMax` sin `cantidad` también es `rango_invalido` (campo
+  `ingredientes[i].cantidadMax`). El editor lo muestra como `60-70` en el mismo campo.
 
 **Unidades**: se elige de una lista cerrada o se escribe "otra" (texto libre).
 `unidad` es un string. Si coincide con un código de la lista es una unidad
@@ -363,6 +373,17 @@ rodajas, latas, paquetes, sobres, atados, puñados.
 6. **Otra (factor ≠ 1):** `< 10` → 1 decimal; si no, entero.
 7. Siempre: coma decimal, sin ceros sobrantes (`2,0` → `2`), sin separador
    de miles, redondeo "mitad hacia arriba".
+8. **Rango** (`cantidadMax`, §13.40): se escalan los dos extremos con las mismas reglas y se
+   muestran `min–max unidad` con guion corto y sin espacios (`60–70 ml`, `½–1 taza`).
+   - Métricas: la unidad la decide el **máximo** (`450–550 g` ×2 → `0,9–1,1 kg`; `450–499 g` ×2
+     → `0,9–1 kg` porque 998 → 1 kg) y el mínimo se redondea en esa unidad. Si en esa unidad el
+     mínimo redondea a 0 o al mínimo de la precisión, cada extremo va en la suya
+     (`2–2000 g` ×2 → `4 g–4 kg`). Sin escalar no se convierte (`3–1500 ml`).
+   - Cocina y conteo: cada extremo a fracción; plural según el máximo redondeado (`½–1 taza`,
+     `¾–1 ½ cucharadas`). "Otra": cada extremo con su regla, la unidad tal cual.
+   - Si después de redondear los dos números son iguales, se muestra uno solo (`100–101 g` ×2 →
+     `200 g`). Una cantidad sola es el caso `min = max`.
+   - La respuesta trae `cantidadMax` (guardada) y `cantidadMaxEscalada` (sin redondear).
 
 **Borrado** (R7): `DELETE /recetas/{id}`. Si otras recetas (no borradas) la usan y no
 viene `?confirmar=true` → `409 receta_en_uso` con `detalle: {usadaEn, visibles, ocultas}`:
@@ -845,6 +866,22 @@ Editor:
     ingresar. Se crea y se rota su contraseña con `make cuenta-sistema` (§4). Sus recetas se
     cargan con los endpoints de siempre y cumplen todas las demás reglas (R1–R15).
 
+39. **Secciones dentro de la receta** (Fase 10; el spec no las tenía): título opcional `seccion` por
+    ítem en ingredientes y en pasos (independientes), en lugar de listas anidadas: el agregado y el
+    JSONB no cambian de forma, las recetas viejas se leen igual (sin migración: las claves nuevas
+    son `omitempty`) y el orden sigue siendo uno solo (R3). Los ítems **seguidos** con la misma
+    `seccion` (texto exacto después de recortar y NFC; mayúsculas cuentan) forman un grupo; el mismo
+    título en dos tramos son dos grupos. Hasta 20 títulos distintos por lista y 100 caracteres por
+    título; códigos nuevos `demasiadas_secciones` y `rango_invalido`. Los pasos se numeran de corrido
+    (1..N) con los títulos intercalados. La búsqueda no indexa los títulos; las copias los copian tal
+    cual. En el editor las secciones son filas de título intercaladas (cada ítem es del título de
+    arriba); un título vacío deja sus ítems sin sección. Decisión confirmada en la Fase 10.
+40. **Cantidades con rango** (Fase 10): `cantidadMax` opcional, `cantidad` es el mínimo (§5.1). Al
+    mostrar, en métricas la unidad la decide el máximo, **salvo** que el mínimo en esa unidad redondee
+    a 0 o al mínimo de la precisión: entonces cada extremo va en su propia unidad con su regla
+    (`4 g–4 kg` y no `0,01–4 kg`). Extremos iguales al redondear → un solo valor; plural según el
+    máximo; guion corto (`–`). Casos en `cantidad.json` y `escalado.json`. Decisión confirmada en la Fase 10.
+
 ## 14. Pendientes / a decidir más adelante
 
 Repaso al cerrar el MVP (Fase 9). Las decisiones de cada fase siguen en §14.4.
@@ -1085,6 +1122,20 @@ Repaso al cerrar el MVP (Fase 9). Las decisiones de cada fase siguen en §14.4.
     índices, no k6 (k6 solo pedía tags comunes; ahora también raros).
   - El menú no se volvió desplegable en el celular: con `flex-wrap` entra en dos líneas y no hay
     nada que abrir o cerrar.
+- **Fase 10 — decisiones tomadas** (revisar si algo cambia):
+  - Códigos nuevos: `rango_invalido` (máximo sin cantidad o `≤` mínimo) y `demasiadas_secciones`.
+    Un máximo fuera de R2 sigue siendo `cantidad_invalida`. `60-60` es `rango_invalido` (no se
+    convierte en "60").
+  - Separadores de rango: `-`, `–`, `—` y ` a ` (minúscula, con espacios): `60a70` y `60 A 70` no son
+    rango. En el editor, un solo campo de texto (no dos campos min/max).
+  - Secciones "distintas" = texto exacto después de recortar y NFC: `Masa` y `masa` son dos.
+  - Ítems sin sección después de una sección (solo si llegan así por la API; el editor lo arma con un
+    título vacío): en el detalle se ven como un grupo sin título.
+  - El agrupamiento vive solo en el front (`shared/reglas/secciones.ts`); el back guarda `seccion`
+    por ítem y valida largo y cantidad. Por eso no hay casos compartidos de secciones.
+  - Las etiquetas accesibles de los títulos llevan la lista ("Título de la sección 2 de
+    ingredientes") para no repetirse entre ingredientes y pasos.
+  - `make seed` y la base de carga no generan secciones ni rangos (no cambian las consultas).
 
 ## 15. Seguridad (Fase 9)
 

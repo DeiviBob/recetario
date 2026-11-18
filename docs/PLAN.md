@@ -438,3 +438,49 @@ con 5000 recetas tomadas de las existentes, mitad públicas: 525 con "salsa" en 
 
 El peor caso de mis recetas es una palabra que no está: 18,9 ms con 5000 recetas (criterio < 150 ms).
 
+---
+
+## Fase 10 — Secciones dentro de la receta y cantidades con rango
+
+Una sección es parte de la receta ("Para el relleno", "Para la masa"), no otra receta (eso son las
+referencias `[[…]]`). Sin migración de datos: ingredientes y pasos ya son JSONB.
+
+- [x] `seccion` opcional en ingredientes y pasos (independientes): se recorta, vacía → `null`, 1–100
+      caracteres, hasta 20 títulos distintos por lista (`demasiadas_secciones`); los ítems seguidos
+      con el mismo título forman un grupo y el mismo título en dos tramos son dos grupos.
+- [x] Las recetas sin secciones se ven exactamente como antes; sin migración de datos.
+- [x] `cantidadMax` opcional: `0 < cantidad < cantidadMax ≤ 1.000.000`, sin cantidad no hay máximo
+      (`rango_invalido`). Carga en el front: `60-70`, `60 – 70`, `60 a 70`, `1/2-1`, `½ a 1`.
+- [x] Escalado de rangos (ARQUITECTURA §5.1 y §13.40): los dos extremos con las reglas de siempre; en
+      métricas la unidad la decide el máximo (salvo mínimo en 0 → cada uno en la suya); extremos
+      iguales → un valor; plural según el máximo; guion corto. Casos en `cantidad.json` y
+      `escalado.json`, en Go y en TS.
+- [x] Detalle: ingredientes agrupados con sus títulos; pasos numerados de corrido con los títulos
+      intercalados; el selector −/+ escala los rangos.
+- [x] Editor: "Agregar sección" en ingredientes y en pasos, títulos editables, subir/bajar/quitar
+      sección (sus ítems pasan a la anterior o quedan sin sección), accesible con teclado.
+- [x] Copias conservan secciones y rangos; la búsqueda no indexa los títulos; referencias y fotos no cambian.
+- [x] e2e con 3 secciones de ingredientes, 2 de pasos y un rango; `make lint test` en verde.
+- [ ] `docs/spec-receta.md` §1, R2 y §5: el archivo está en solo lectura; el cambio está listo
+      para aplicar (lo vigente mientras tanto: ARQUITECTURA §13.39 y §13.40, que mandan sobre el spec).
+
+Verificado:
+- Dominio (`internal/recetas/dominio_secciones_test.go`, `dominio_cantidad_test.go`): recorte y `null`
+  de `seccion`, 100/101 caracteres, 20 distintas en 25 tramos vale y 21 → `demasiadas_secciones`;
+  rango sin cantidad / invertido / igual → `rango_invalido`, máximo > 1M → `cantidad_invalida`.
+- Casos compartidos: 21 de carga de rangos en `cantidad.json` y 23 de escalado en `escalado.json`
+  (incluidos `4 g–4 kg` y `3–1500 ml` sin escalar), los mismos en Go y en Vitest.
+- Servicio (`servicio_secciones_test.go`, Postgres real): crear y leer con 3 + 2 secciones y un rango,
+  `?porciones=8` → `120–140 ml` y `cantidadMaxEscalada`; editar quitando secciones y rango deja el
+  JSONB sin las claves; una receta guardada como en la Fase 9 se lee con `null`; validación; la copia
+  conserva secciones y rango.
+- HTTP (`internal/recetas/http/secciones_test.go`): `seccion`, `cantidadMax` y `cantidadMaxEscalada`
+  en `null` en recetas viejas; recorte; 422 con `ingredientes[0].cantidadMax`, `ingredientes[0].seccion`
+  y `pasos`.
+- Front: `shared/reglas/secciones.test.ts` (grupos y numeración), `editor/borrador.test.ts` (ida y vuelta,
+  título vacío al volver a `null`, agregar / renombrar / mover / quitar sección, límites, errores del
+  422 en el título), `features/recetas/secciones.test.tsx` (detalle con `<h3>` y `<ol start>`, −/+ con
+  el rango, receta sin secciones igual que antes; editor: agregar con Enter y el foco al título nuevo,
+  quitar con el foco al título anterior, rango inválido).
+- e2e (`e2e/secciones.spec.ts`, escritorio y 375 px): todo por la interfaz, axe en el editor con
+  secciones y en el detalle.

@@ -2,6 +2,7 @@ import { ErrorDeApi } from "../../api/cliente";
 import { CANTIDAD_MAX } from "../../shared/reglas/cantidad";
 import { PORCIONES_MAX } from "../../shared/reglas/escalado";
 import { REFERENCIAS_MAX } from "../../shared/reglas/referencias";
+import { SECCIONES_MAX } from "../../shared/reglas/secciones";
 import { TAG_LARGO_MAX, TAGS_MAX } from "../../shared/reglas/tags";
 
 /** Tope de recetas vigentes por usuario (ARQUITECTURA §5): el backend responde `demasiadas_recetas`. */
@@ -14,7 +15,9 @@ const MENSAJES: Record<string, string> = {
   muy_largo: "Es demasiado largo.",
   demasiados_elementos: "Hay demasiados elementos en esta lista.",
   porciones_invalidas: `Las porciones tienen que ser un número entero de 1 a ${String(PORCIONES_MAX)}.`,
-  cantidad_invalida: `Escribí un número mayor que 0 (hasta ${CANTIDAD_MAX.toLocaleString("es-AR")}), como 2, 1,5 o ½. Si es "a gusto", dejalo vacío y ponelo en la nota.`,
+  cantidad_invalida: `Escribí un número mayor que 0 (hasta ${CANTIDAD_MAX.toLocaleString("es-AR")}), como 2, 1,5, ½ o un rango (60-70). Si es "a gusto", dejalo vacío y ponelo en la nota.`,
+  rango_invalido: "En un rango, el máximo tiene que ser mayor que el mínimo (ej.: 60-70).",
+  demasiadas_secciones: `Podés poner hasta ${String(SECCIONES_MAX)} secciones distintas en cada lista.`,
   id_repetido: "Hay un elemento repetido. Recargá la página.",
   foto_invalida: "Esta foto no se puede usar. Quitala y subila de nuevo.",
   formato_no_soportado: "La foto tiene que ser JPEG, PNG o WebP.",

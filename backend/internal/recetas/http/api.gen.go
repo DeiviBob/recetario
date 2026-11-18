@@ -127,13 +127,22 @@ type FotoEntrada struct {
 
 // Ingrediente defines model for Ingrediente.
 type Ingrediente struct {
-	// Cantidad La guardada (> 0), o `null` ("c/n", "a gusto"). No cambia al escalar.
+	// Cantidad La guardada (> 0), o `null` ("c/n", "a gusto"). En un rango es el mínimo. No cambia al escalar.
 	Cantidad *float64 `json:"cantidad"`
 
 	// CantidadEscalada cantidad × porcionesElegidas / porcionesBase, sin redondear.
 	CantidadEscalada *float64 `json:"cantidadEscalada"`
 
-	// CantidadMostrada Texto listo para mostrar para porcionesElegidas (ej. `"1 ½ tazas"`).
+	// CantidadMax Máximo de un rango ("60–70 ml"), el guardado; `null` si no es rango.
+	CantidadMax *float64 `json:"cantidadMax"`
+
+	// CantidadMaxEscalada cantidadMax × porcionesElegidas / porcionesBase, sin redondear.
+	CantidadMaxEscalada *float64 `json:"cantidadMaxEscalada"`
+
+	// CantidadMostrada Texto listo para mostrar para porcionesElegidas (ej. `"1 ½ tazas"`). Un rango
+	// va con guion corto (`"60–70 ml"`, `"½–1 taza"`); si los dos extremos
+	// redondean igual, un solo valor.
+	//
 	//
 	// Example: 250 ml
 	CantidadMostrada *string            `json:"cantidadMostrada"`
@@ -144,14 +153,24 @@ type Ingrediente struct {
 	// Orden Posición, desde 0.
 	Orden int `json:"orden"`
 
+	// Seccion Título de la sección ("Para el relleno"), o `null`. Los ingredientes seguidos
+	// con la misma `seccion` forman un grupo; el mismo título en dos tramos
+	// separados son dos grupos.
+	Seccion *string `json:"seccion"`
+
 	// Unidad Código de la lista (g, kg, ml, l, taza, cucharada, cucharadita, pizca, unidad, diente, hoja, rama, rodaja, lata, paquete, sobre, atado, puñado) u "otra" en texto libre.
 	Unidad *string `json:"unidad"`
 }
 
 // IngredienteEntrada defines model for IngredienteEntrada.
 type IngredienteEntrada struct {
-	// Cantidad > 0 y ≤ 1.000.000, o null. El front parsea ½, 1/2, 1,5 (R2).
+	// Cantidad > 0 y ≤ 1.000.000, o null. El front parsea ½, 1/2, 1,5 y rangos 60-70 (R2). En un rango, el mínimo.
 	Cantidad *float64 `json:"cantidad,omitempty"`
+
+	// CantidadMax Máximo de un rango: `cantidad < cantidadMax ≤ 1.000.000`. Sin `cantidad` o
+	// `≤ cantidad` → `rango_invalido`; fuera de R2 → `cantidad_invalida` (campo
+	// `ingredientes[i].cantidadMax`).
+	CantidadMax *float64 `json:"cantidadMax,omitempty"`
 
 	// Id El de un ingrediente existente; sin id = nuevo.
 	Id *openapi_types.UUID `json:"id,omitempty"`
@@ -161,6 +180,9 @@ type IngredienteEntrada struct {
 
 	// Nota Hasta 1000 caracteres.
 	Nota *string `json:"nota,omitempty"`
+
+	// Seccion Título de la sección. Se recorta; vacía = `null`; hasta 100 caracteres (`muy_largo`).
+	Seccion *string `json:"seccion,omitempty"`
 
 	// Unidad Hasta 30 caracteres. Vacía = sin unidad.
 	Unidad *string `json:"unidad,omitempty"`
@@ -210,12 +232,18 @@ type PaginaUsadaEn struct {
 type Paso struct {
 	Id    openapi_types.UUID `json:"id"`
 	Orden int                `json:"orden"`
-	Texto string             `json:"texto"`
+
+	// Seccion Título de la sección, o `null`. Igual que en ingredientes (independiente de ellas).
+	Seccion *string `json:"seccion"`
+	Texto   string  `json:"texto"`
 }
 
 // PasoEntrada defines model for PasoEntrada.
 type PasoEntrada struct {
 	Id *openapi_types.UUID `json:"id,omitempty"`
+
+	// Seccion Título de la sección. Se recorta; vacía = `null`; hasta 100 caracteres (`muy_largo`).
+	Seccion *string `json:"seccion,omitempty"`
 
 	// Texto 1 a 5000 caracteres.
 	Texto string `json:"texto"`
@@ -298,7 +326,9 @@ type RecetaEdicion struct {
 	// receta → si no, `foto_invalida` en `fotos[i].mediaId`.
 	Fotos []FotoEntrada `json:"fotos"`
 
-	// Ingredientes Hasta 100. El orden del array es el orden de la receta.
+	// Ingredientes Hasta 100. El orden del array es el orden de la receta. Los seguidos con la
+	// misma `seccion` forman un grupo. Hasta 20 títulos distintos →
+	// `demasiadas_secciones` (campo `ingredientes`).
 	Ingredientes []IngredienteEntrada `json:"ingredientes"`
 
 	// Nombre 1 a 200 caracteres.
@@ -307,7 +337,8 @@ type RecetaEdicion struct {
 	// Observaciones Hasta 50.
 	Observaciones []ObservacionEntrada `json:"observaciones"`
 
-	// Pasos Hasta 100.
+	// Pasos Hasta 100. Secciones como en ingredientes (independientes): hasta 20 títulos
+	// distintos → `demasiadas_secciones` (campo `pasos`). La numeración es de corrido.
 	Pasos []PasoEntrada `json:"pasos"`
 
 	// PorcionesBase 1 a 1000.
@@ -333,7 +364,9 @@ type RecetaEntrada struct {
 	// receta → si no, `foto_invalida` en `fotos[i].mediaId`.
 	Fotos []FotoEntrada `json:"fotos"`
 
-	// Ingredientes Hasta 100. El orden del array es el orden de la receta.
+	// Ingredientes Hasta 100. El orden del array es el orden de la receta. Los seguidos con la
+	// misma `seccion` forman un grupo. Hasta 20 títulos distintos →
+	// `demasiadas_secciones` (campo `ingredientes`).
 	Ingredientes []IngredienteEntrada `json:"ingredientes"`
 
 	// Nombre 1 a 200 caracteres.
@@ -342,7 +375,8 @@ type RecetaEntrada struct {
 	// Observaciones Hasta 50.
 	Observaciones []ObservacionEntrada `json:"observaciones"`
 
-	// Pasos Hasta 100.
+	// Pasos Hasta 100. Secciones como en ingredientes (independientes): hasta 20 títulos
+	// distintos → `demasiadas_secciones` (campo `pasos`). La numeración es de corrido.
 	Pasos []PasoEntrada `json:"pasos"`
 
 	// PorcionesBase 1 a 1000.
